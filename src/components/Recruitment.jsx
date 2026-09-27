@@ -49,17 +49,16 @@ export function RecruitmentPopup({ withBase }) {
       </div>
       <div className="recruit-popup-content">
         <p className="recruit-eyebrow" lang="en">Graduate Student Recruitment</p>
-        <h2 id="recruit-popup-title">한양대학교 대학원 학위와<br /><span>한국기계연구원 연구경험을 함께</span></h2>
-        <p className="recruit-popup-lead">MESY Lab에서 <strong>2027년 3월 입학 예정자</strong>를 대상으로<br /><strong>석사·박사과정 대학원생 / KIMM 학생연구원</strong>을 모집합니다.</p>
-        <p>선발된 학생은 <strong>한양대학교 ERICA 기계공학과 석·박사과정</strong>에 입학하여 학위과정을 이수하면서, <strong>한국기계연구원(KIMM) 신뢰성연구센터에서 학생연구원으로 실제 연구를 수행</strong>하게 됩니다.</p>
-        <div className="recruit-topic"><p className="recruit-eyebrow" lang="en">Research Topic</p><ResearchTopic /></div>
-        <p>대학원 학위뿐 아니라 <strong>정부출연연구기관의 연구환경에서 실제 R&amp;D 경험을 함께 쌓고 싶은 학생</strong>을 기다립니다.</p>
-        <p className="recruit-location"><MapPin size={17} aria-hidden="true" /><span><span lang="en">Research Location</span> · 한국기계연구원(KIMM), 대전</span></p>
+        <h2 id="recruit-popup-title">새로운 문제에 도전하며<br /><span>함께 성장할 대학원생을 기다립니다</span></h2>
+        <p className="recruit-popup-lead">MESY Lab에서 <strong>로봇·메카트로닉스 연구에 대한 열정과 도전정신</strong>을 갖춘<br /><strong>우수한 석사·박사과정 대학원생</strong>을 모집합니다.</p>
+        <p>한양대학교 ERICA MESY Lab은 <strong>기구 설계, 동역학·제어, 센싱·인식</strong>을 연결하여 실제 환경에서 작동하는 로봇·메카트로닉스 시스템을 연구합니다.</p>
+        <div className="recruit-topic"><p className="recruit-eyebrow" lang="en">Research Areas</p><span className="recruit-topic-en" lang="en">Robotics &amp; Mechatronics</span><strong>해양로봇 · 이동로봇 · 강인한 인식 · 실험실 자동화 및 디지털 엔지니어링</strong></div>
+        <p>스스로 질문하고 실험하며 <strong>함께 배우고 성장할 학생</strong>을 기다립니다. 관심 연구분야와 대학원 진학에 대해 편하게 문의해 주세요.</p>
       </div>
       <div className="recruit-popup-footer">
         <div className="recruit-actions">
-          <a className="recruit-button recruit-button-primary" href={withBase("/recruit")} onClick={dismiss}>Learn More &amp; Apply <ArrowRight size={18} aria-hidden="true" /></a>
-          <SchoolLink />
+          <a className="recruit-button recruit-button-primary" href={withBase("/contact")} onClick={dismiss}>Contact MESY Lab <ArrowRight size={18} aria-hidden="true" /></a>
+          <a className="recruit-button recruit-button-secondary" href={withBase("/research")} onClick={dismiss}>Explore Research <ArrowUpRight size={17} aria-hidden="true" /></a>
         </div>
         <button className="recruit-dismiss" type="button" onClick={dismiss}>닫고 홈페이지 둘러보기</button>
       </div>

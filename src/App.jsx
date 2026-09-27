@@ -1,4 +1,5 @@
 import React from "react";
+import HomePage from "./components/HomePage.jsx";
 import GalleryNews from "./components/GalleryNews.jsx";
 import ProfessorProfile from "./components/ProfessorProfile.jsx";
 import StudentsDirectory from "./components/StudentsDirectory.jsx";
@@ -232,13 +233,6 @@ const publications = {
   },
 };
 
-const news = [
-  ["2022 Creative Idea Competition Interview", "Interview related to the 13th Machine Tool Creative Idea Competition.", "publication"],
-  ["2021 Defense Robotics Conference Award", "MESY Lab members attended the first Defense Robotics Society conference and received an excellent paper award.", "award"],
-  ["R-BIZ Challenge Silver Prize", "Students participated in the ZERO Robot mission challenge and received a silver prize.", "award"],
-  ["KROS Conference Participation", "MESY Lab shared robotic and mechatronic system research with academic researchers.", "conference"],
-];
-
 function path() {
   let pathname = window.location.pathname;
 
@@ -306,29 +300,6 @@ function Header() {
   );
 }
 
-function Hero() {
-  return (
-    <section className="hero">
-      <div className="hero-inner">
-        <p className="eyebrow">Hanyang University ERICA</p>
-        <h1>Mechatronics System Laboratory</h1>
-        <p>
-          MESY Lab studies mechatronics system design and control, robot manipulators, autonomous driving,
-          mobile robots, and LiDAR-based perception.
-        </p>
-        <div className="hero-actions">
-          <a className="button primary" href={withBase("/research")}>
-            Explore Research
-          </a>
-          <a className="button ghost" href={withBase("/recruit")}>
-            Join the Lab
-          </a>
-        </div>
-      </div>
-    </section>
-  );
-}
-
 function SectionHeader({ eyebrow, title, body }) {
   return (
     <div className="section-header">
@@ -336,58 +307,6 @@ function SectionHeader({ eyebrow, title, body }) {
       <h2>{title}</h2>
       {body && <p>{body}</p>}
     </div>
-  );
-}
-
-function Home() {
-  return (
-    <>
-      <Hero />
-      <section className="section">
-        <SectionHeader
-          eyebrow="Research"
-          title="Research Areas"
-          body="Practical robotic and mechatronic systems from mechanism design to field validation."
-        />
-        <div className="card-grid four">
-          {researchAreas.map((area) => (
-            <a className="research-card" href={withBase(area.href)} key={area.title}>
-              <span className="icon-pill">{area.icon}</span>
-              <h3>{area.title}</h3>
-              <p>{area.summary}</p>
-            </a>
-          ))}
-        </div>
-      </section>
-      <section className="section muted">
-        <SectionHeader eyebrow="News" title="Latest Lab Updates" />
-        <div className="news-grid">
-          {news.map(([title, body, tag]) => (
-            <article className="news-card" key={title}>
-              <span>{tag}</span>
-              <h3>{title}</h3>
-              <p>{body}</p>
-            </article>
-          ))}
-        </div>
-      </section>
-      <Recruiting />
-    </>
-  );
-}
-
-function Recruiting() {
-  return (
-    <section className="section">
-      <div className="recruit-box">
-        <p className="eyebrow">Wanted</p>
-        <h2>Graduate Student Recruitment</h2>
-        <p lang="ko">한양대학교 대학원 학위와 한국기계연구원 연구경험을 함께.<br />MESY Lab에서 <strong>2027년 3월 입학 예정자</strong>를 대상으로 석사·박사과정 대학원생 / KIMM 학생연구원을 모집합니다.</p>
-        <a className="button primary" href={withBase("/recruit")}>
-          Learn More &amp; Apply
-        </a>
-      </div>
-    </section>
   );
 }
 
@@ -1009,7 +928,7 @@ function Footer() {
 
 function App() {
   const current = path();
-  let page = <Home />;
+  let page = <HomePage researchAreas={researchAreas} withBase={withBase} />;
 
   if (current === "/members") page = <Members />;
   if (current === "/members/professor") page = <Members type="professor" />;

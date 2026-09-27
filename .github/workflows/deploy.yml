@@ -66,9 +66,6 @@ jobs:
         env:
           VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}/
 
-      - name: Generate route entry pages
-        run: node scripts/generate-pages.mjs
-
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:

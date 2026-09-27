@@ -25,7 +25,7 @@ Then open the local address shown by Vite in a browser.
 npm run build
 ```
 
-The production files are generated in `dist/`.
+The production files are generated in `dist/`. The `postbuild` step also creates entry HTML files for every page (including `/gallery-news/`) and a `404.html` fallback, so direct links work when the complete `dist/` directory is deployed to static hosting.
 
 ## Repository policy
 

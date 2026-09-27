@@ -51,7 +51,6 @@ export default function HomePage({ researchAreas, withBase }) {
     <section className="home-hero" aria-labelledby="home-title">
       <div className="home-shell home-hero-grid">
         <div className="home-hero-copy">
-          <p className="home-kicker"><span /> HANYANG UNIVERSITY ERICA</p>
           <p className="home-lab-name">Mechatronics System Laboratory</p>
           <h1 id="home-title">Engineering<br />motion.<br /><em>Enabling possibility.</em></h1>
           <p className="home-intro">From mechanisms to intelligent machines.<br />We connect design, control, and perception to build robotic systems for the real world.</p>

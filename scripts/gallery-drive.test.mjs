@@ -78,3 +78,23 @@ test("fails on duplicate metadata, IDs and inaccessible roots instead of clearin
   other.client.folder = async () => ({ mimeType: "image/jpeg" });
   await assert.rejects(collectDriveGallery("root", [], other.client), /not an available folder/);
 });
+
+
+test("imports mixed-case Drive folders without changing source names or content", async () => {
+  const mixed = fixture();
+  mixed.data.root[0].name = "2022-Kickboard-Award";
+  const result = await collectDriveGallery("root", [], mixed.client);
+  assert.equal(result.posts[0].id, "2022-kickboard-award");
+  assert.equal(result.posts[0].title, published.title);
+  assert.equal(result.posts[0].date, published.date);
+  assert.equal(result.assets[0].data.toString(), "image fixture");
+  assert.equal(mixed.data.root[0].name, "2022-Kickboard-Award");
+  await assert.rejects(collectDriveGallery("root", ["2022-kickboard-award"], mixed.client), /Duplicate post ID/);
+});
+
+test("rejects Drive folders that collide after case normalization", async () => {
+  const duplicate = fixture();
+  duplicate.data.root.push({ id: "second-post", name: "Lab-Event", mimeType: folderType });
+  duplicate.data["second-post"] = duplicate.data.post;
+  await assert.rejects(collectDriveGallery("root", [], duplicate.client), /Duplicate post ID: lab-event/);
+});

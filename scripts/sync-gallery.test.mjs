@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { collectGallery, isWithin, validatePost } from "./sync-gallery.mjs";
+import { collectGallery, isWithin, normalizePostId, validatePost } from "./sync-gallery.mjs";
 
 const post = { published: true, title: "Lab meeting", date: "2022-03-04", category: "lab-life", body: "Our lab." };
 test("registered Drive source preserves the selected folder ID and cloud mode", async () => {
@@ -54,4 +54,28 @@ test("archive has ten dated posts, fifteen local photos and two verified video I
   for (const item of media.filter((item) => item.type === "image")) {
     assert.ok((await readFile(new URL(`../public${item.src}`, import.meta.url))).length > 0);
   }
+});
+
+
+test("normalizes ASCII folder case without accepting invalid names", () => {
+  assert.equal(normalizePostId("2022-Kickboard-Award"), "2022-kickboard-award");
+  assert.equal(normalizePostId("lab-event"), "lab-event");
+  for (const name of ["../outside", "Lab Event", "lab_event", "-event", "event--name", "행사", ""]) {
+    assert.throws(() => normalizePostId(name), /ASCII folder name/);
+  }
+});
+
+test("imports mixed-case local folders using canonical IDs and preserves source", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "mesy-gallery-case-"));
+  const folder = path.join(root, "2022-Kickboard-Award");
+  await mkdir(folder);
+  const metadata = JSON.stringify(post);
+  await writeFile(path.join(folder, "post.json"), metadata);
+  await writeFile(path.join(folder, "01.jpg"), "photo fixture");
+  const result = await collectGallery(root);
+  assert.equal(result.posts[0].id, "2022-kickboard-award");
+  assert.equal(result.posts[0].title, post.title);
+  assert.equal(result.assets.length, 1);
+  assert.equal(await readFile(path.join(folder, "post.json"), "utf8"), metadata);
+  await assert.rejects(collectGallery(root, ["2022-kickboard-award"]), /Duplicate post ID/);
 });

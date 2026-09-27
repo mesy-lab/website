@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { JWT } from "google-auth-library";
-import { checkExpectedMedia, extensions, mediaAlt, validatePost } from "./sync-gallery.mjs";
+import { checkExpectedMedia, extensions, mediaAlt, normalizePostId, validatePost } from "./sync-gallery.mjs";
 
 const folderType = "application/vnd.google-apps.folder";
 const maxFileSize = 50 * 1024 * 1024;
@@ -85,7 +85,7 @@ export async function collectDriveGallery(folderId, existingIds = [], client = c
   const folders = (await client.list(folderId)).filter((file) => file.mimeType === folderType);
   const posts = [];
   const assets = [];
-  const ids = new Set(existingIds);
+  const ids = new Set(existingIds.map(normalizePostId));
   let totalSize = 0;
   for (const folder of folders.sort((a, b) => a.name.localeCompare(b.name))) {
     const files = await client.list(folder.id);
@@ -96,9 +96,10 @@ export async function collectDriveGallery(folderId, existingIds = [], client = c
     try { post = JSON.parse((await client.download(metadata[0], 1024 * 1024)).toString("utf8").replace(/^\uFEFF/, "")); }
     catch { throw new Error(`${folder.name}: could not read post.json; upload a valid JSON file, not a Google Docs document.`); }
     if (post?.published !== true) continue;
-    validatePost(post, folder.name);
-    if (ids.has(folder.name)) throw new Error(`Duplicate post ID: ${folder.name}`);
-    ids.add(folder.name);
+    const id = normalizePostId(folder.name);
+    validatePost(post, id);
+    if (ids.has(id)) throw new Error(`Duplicate post ID: ${id} (folder: ${folder.name})`);
+    ids.add(id);
     checkExpectedMedia(post, files.filter((file) => !file.mimeType.startsWith("application/vnd.google-apps.")).map((file) => file.name), folder.name);
     const media = [];
     for (const file of files.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }))) {
@@ -111,7 +112,7 @@ export async function collectDriveGallery(folderId, existingIds = [], client = c
       media.push({ type: extensions.get(ext), src: `/media/news/imported/${name}`, alt: mediaAlt(post, file.name, `${post.title} - ${file.name}`) });
     }
     for (const videoId of post.youtube || []) media.push({ type: "youtube", videoId, alt: mediaAlt(post, videoId, post.title) });
-    posts.push({ id: folder.name, date: post.date, ...(post.endDate ? { endDate: post.endDate } : {}), title: post.title.trim(), category: post.category, body: post.body || "", ...(post.sourceUrl ? { sourceUrl: post.sourceUrl } : {}), media });
+    posts.push({ id, date: post.date, ...(post.endDate ? { endDate: post.endDate } : {}), title: post.title.trim(), category: post.category, body: post.body || "", ...(post.sourceUrl ? { sourceUrl: post.sourceUrl } : {}), media });
   }
   return { posts: posts.sort((a, b) => b.date.localeCompare(a.date)), assets };
 }

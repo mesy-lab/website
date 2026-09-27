@@ -14,6 +14,11 @@ function validDate(value) {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
     !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
 }
+export function normalizePostId(name) {
+  if (typeof name !== "string" || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(name)) throw new Error(`Use an ASCII folder name with letters, numbers and hyphens: ${name}`);
+  return name.toLowerCase();
+}
+
 export function validatePost(post, id) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error(`Use a lowercase ASCII folder name: ${id}`);
   if (!validDate(post.date)) throw new Error(`${id}: date must be a real YYYY-MM-DD date`);
@@ -42,6 +47,7 @@ export async function collectGallery(source, existingIds = []) {
   const root = await realpath(source);
   const posts = [];
   const assets = [];
+  const ids = new Set(existingIds.map(normalizePostId));
   for (const folder of (await readdir(root, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!folder.isDirectory()) continue;
     const dir = await realpath(path.join(root, folder.name));
@@ -56,8 +62,10 @@ export async function collectGallery(source, existingIds = []) {
       throw new Error(`${folder.name}: ${error.message}`);
     }
     if (post.published !== true) continue;
-    validatePost(post, folder.name);
-    if (existingIds.includes(folder.name)) throw new Error(`Duplicate archive ID: ${folder.name}`);
+    const id = normalizePostId(folder.name);
+    validatePost(post, id);
+    if (ids.has(id)) throw new Error(`Duplicate post ID: ${id} (folder: ${folder.name})`);
+    ids.add(id);
     const files = await readdir(dir, { withFileTypes: true });
     checkExpectedMedia(post, files.filter((file) => !file.isDirectory()).map((file) => file.name), folder.name);
     const media = [];
@@ -75,7 +83,7 @@ export async function collectGallery(source, existingIds = []) {
       media.push({ type: extensions.get(ext), src: `/media/news/imported/${outputName}`, alt: mediaAlt(post, file.name, `${post.title} - ${file.name}`) });
     }
     for (const videoId of post.youtube || []) media.push({ type: "youtube", videoId, alt: mediaAlt(post, videoId, post.title) });
-    posts.push({ id: folder.name, date: post.date, ...(post.endDate ? { endDate: post.endDate } : {}), title: post.title.trim(), category: post.category, body: post.body || "", ...(post.sourceUrl ? { sourceUrl: post.sourceUrl } : {}), media });
+    posts.push({ id, date: post.date, ...(post.endDate ? { endDate: post.endDate } : {}), title: post.title.trim(), category: post.category, body: post.body || "", ...(post.sourceUrl ? { sourceUrl: post.sourceUrl } : {}), media });
   }
   return { posts: posts.sort((a, b) => b.date.localeCompare(a.date)), assets };
 }

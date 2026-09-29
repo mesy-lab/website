@@ -43,7 +43,7 @@ GitHub Actions deploys `main` to GitHub Pages and imports published Drive conten
 
 ## Graduate recruitment
 
-The home page displays a general graduate recruitment notice on the first visit in each browser tab. Closing it (including Escape) or following a notice link dismisses it for the current tab session. Home-page recruitment links open `/contact` for general inquiries; the notice also links to `/research`. The Recruit navigation item opens `/recruit`, which retains the separate, time-limited KIMM program announcement. The notice uses a native modal dialog, with independently scrollable content and visible close/application controls on small screens.
+The home page displays the temporary Hanyang University / KIMM graduate recruitment notice on the first visit in each browser tab. Closing it (including Escape) or following Learn More & Apply dismisses it for the current tab session. The popup links to `/recruit` and KIMM School. General recruitment links in the home-page body remain linked to `/contact`. The Recruit navigation item opens `/recruit` for the time-limited KIMM program announcement. The notice uses a native modal dialog, with independently scrollable content and visible close/application controls on small screens.
 
 Edit recruitment copy and the KIMM School URL in `src/components/Recruitment.jsx`, and its layout in `src/components/recruitment.css`. Contact MESY Lab opens the existing Contact page; the application section also provides the lab email for supporting documents. The `/recruit` entry is included in `scripts/generate-pages.mjs` for direct access on GitHub Pages.
 

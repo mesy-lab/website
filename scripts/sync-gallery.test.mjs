@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rename, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { collectGallery, isWithin, normalizePostId, validatePost } from "./sync-gallery.mjs";
@@ -78,4 +78,50 @@ test("imports mixed-case local folders using canonical IDs and preserves source"
   assert.equal(result.assets.length, 1);
   assert.equal(await readFile(path.join(folder, "post.json"), "utf8"), metadata);
   await assert.rejects(collectGallery(root, ["2022-kickboard-award"]), /Duplicate post ID/);
+});
+
+test("moving local posts into a year folder preserves the manifest and media bytes", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "mesy-gallery-year-"));
+  const originalFolder = path.join(root, "Lab-Event");
+  const movedFolder = path.join(root, "2022", "Lab-Event");
+  await mkdir(originalFolder);
+  await writeFile(path.join(originalFolder, "post.json"), JSON.stringify({ ...post, mediaAlt: { "01.jpg": "Event" } }));
+  await writeFile(path.join(originalFolder, "01.jpg"), "photo bytes");
+  const original = await collectGallery(root);
+  await mkdir(path.join(root, "2022"));
+  assert.ok(isWithin(root, originalFolder) && isWithin(root, movedFolder));
+  await rename(originalFolder, movedFolder);
+  const moved = await collectGallery(root);
+  assert.deepEqual(moved.posts, original.posts);
+  assert.equal(moved.assets[0].name, original.assets[0].name);
+  assert.equal(await readFile(moved.assets[0].source, "utf8"), "photo bytes");
+  await assert.rejects(collectGallery(root, ["lab-event"]), /Duplicate post ID/);
+  await mkdir(originalFolder);
+  await writeFile(path.join(originalFolder, "post.json"), JSON.stringify(post));
+  await assert.rejects(collectGallery(root), /Duplicate post ID/);
+});
+
+test("local import mixes flat and year posts while skipping drafts and deeper folders", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "mesy-gallery-mixed-"));
+  for (const name of ["flat", "2022/event", "2022/draft", "2022/2021/hidden", "notes/hidden", "2027"]) {
+    const dir = path.join(root, name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "post.json"), JSON.stringify({ ...post, published: !name.endsWith("draft") }));
+  }
+  const result = await collectGallery(root);
+  assert.deepEqual(result.posts.map((item) => item.id).sort(), ["2027", "event", "flat"]);
+  assert.ok(result.posts.every((item) => item.date === post.date));
+  await writeFile(path.join(root, "2022/event/post.json"), "invalid json");
+  await assert.rejects(collectGallery(root), /2022\/event/);
+});
+
+test("year traversal cannot import a directory junction outside the source", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "mesy-gallery-boundary-"));
+  const outside = await mkdtemp(path.join(os.tmpdir(), "mesy-gallery-outside-"));
+  await writeFile(path.join(outside, "post.json"), JSON.stringify(post));
+  await mkdir(path.join(root, "2022"));
+  await symlink(outside, path.join(root, "2022", "linked-event"), "junction");
+  // Some filesystems expose junctions as symlinks and skip them; others resolve and reject them.
+  try { assert.deepEqual((await collectGallery(root)).posts, []); }
+  catch (error) { assert.match(error.message, /Folder outside source/); }
 });

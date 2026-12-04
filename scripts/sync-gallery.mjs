@@ -19,6 +19,26 @@ export function normalizePostId(name) {
   return name.toLowerCase();
 }
 
+export function isYearFolder(name) {
+  return /^\d{4}$/.test(name);
+}
+
+async function* localPostFolders(parent, allowYears = true, prefix = "") {
+  for (const folder of (await readdir(parent, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!folder.isDirectory()) continue;
+    const label = `${prefix}${folder.name}`;
+    const dir = await realpath(path.join(parent, folder.name));
+    if (!isWithin(parent, dir)) throw new Error(`Folder outside source: ${label}`);
+    const files = await readdir(dir, { withFileTypes: true });
+    // Only year containers are traversed; a numeric post with metadata stays a post.
+    if (allowYears && isYearFolder(folder.name) && !files.some((file) => file.name === "post.json")) {
+      yield* localPostFolders(dir, false, `${label}/`);
+    } else {
+      yield { name: folder.name, label, dir, files };
+    }
+  }
+}
+
 export function validatePost(post, id) {
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id)) throw new Error(`Use a lowercase ASCII folder name: ${id}`);
   if (!validDate(post.date)) throw new Error(`${id}: date must be a real YYYY-MM-DD date`);
@@ -48,35 +68,32 @@ export async function collectGallery(source, existingIds = []) {
   const posts = [];
   const assets = [];
   const ids = new Set(existingIds.map(normalizePostId));
-  for (const folder of (await readdir(root, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (!folder.isDirectory()) continue;
-    const dir = await realpath(path.join(root, folder.name));
-    if (!isWithin(root, dir)) throw new Error(`Folder outside source: ${folder.name}`);
+  for await (const folder of localPostFolders(root)) {
+    const { dir, files, label } = folder;
     let post;
     try {
       const metadataPath = await realpath(path.join(dir, "post.json"));
-      if (!isWithin(dir, metadataPath)) throw new Error(`${folder.name}: metadata outside post folder`);
+      if (!isWithin(dir, metadataPath)) throw new Error(`${label}: metadata outside post folder`);
       post = JSON.parse((await readFile(metadataPath, "utf8")).replace(/^\uFEFF/, ""));
     } catch (error) {
       if (error.code === "ENOENT") continue;
-      throw new Error(`${folder.name}: ${error.message}`);
+      throw new Error(`${label}: ${error.message}`);
     }
     if (post.published !== true) continue;
     const id = normalizePostId(folder.name);
     validatePost(post, id);
-    if (ids.has(id)) throw new Error(`Duplicate post ID: ${id} (folder: ${folder.name})`);
+    if (ids.has(id)) throw new Error(`Duplicate post ID: ${id} (folder: ${label})`);
     ids.add(id);
-    const files = await readdir(dir, { withFileTypes: true });
-    checkExpectedMedia(post, files.filter((file) => !file.isDirectory()).map((file) => file.name), folder.name);
+    checkExpectedMedia(post, files.filter((file) => !file.isDirectory()).map((file) => file.name), label);
     const media = [];
     for (const file of files.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }))) {
       const ext = path.extname(file.name).toLowerCase();
       if (!extensions.has(ext)) continue;
       const filename = await realpath(path.join(dir, file.name));
-      if (!isWithin(dir, filename)) throw new Error(`${folder.name}: media outside post folder`);
+      if (!isWithin(dir, filename)) throw new Error(`${label}: media outside post folder`);
       const info = await stat(filename);
       if (!info.isFile()) continue;
-      if (info.size > 50 * 1024 * 1024) throw new Error(`${folder.name}/${file.name}: exceeds 50 MB; compress or use YouTube`);
+      if (info.size > 50 * 1024 * 1024) throw new Error(`${label}/${file.name}: exceeds 50 MB; compress or use YouTube`);
       const digest = createHash("sha256").update(await readFile(filename)).digest("hex").slice(0, 20);
       const outputName = `${digest}${ext}`;
       assets.push({ source: filename, name: outputName });

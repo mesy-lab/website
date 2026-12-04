@@ -98,3 +98,63 @@ test("rejects Drive folders that collide after case normalization", async () => 
   duplicate.data["second-post"] = duplicate.data.post;
   await assert.rejects(collectDriveGallery("root", [], duplicate.client), /Duplicate post ID: lab-event/);
 });
+
+test("moving Drive posts into year folders preserves IDs, dates, media and draft privacy", async () => {
+  const moved = fixture();
+  const original = await collectDriveGallery("root", [], moved.client);
+  moved.data.year = moved.data.root;
+  moved.data.root = [{ id: "year", name: "2022", mimeType: folderType }];
+  assert.deepEqual(await collectDriveGallery("root", [], moved.client), original);
+  assert.ok(!moved.downloads.includes("private-photo"));
+});
+
+test("imports a mix of flat posts and year folders, keeping metadata dates authoritative", async () => {
+  const mixed = fixture();
+  mixed.data.root.push({ id: "year", name: "2026", mimeType: folderType });
+  mixed.data.year = [{ id: "new-post", name: "Patent-University-Award", mimeType: folderType }];
+  mixed.data["new-post"] = mixed.data.post;
+  const result = await collectDriveGallery("root", [], mixed.client);
+  assert.deepEqual(result.posts.map((post) => post.id).sort(), ["lab-event", "patent-university-award"]);
+  assert.ok(result.posts.every((post) => post.date === published.date));
+});
+
+test("detects duplicate IDs across years and between flat and nested posts", async () => {
+  const duplicate = fixture();
+  duplicate.data.root.push({ id: "year", name: "2023", mimeType: folderType });
+  duplicate.data.year = [{ id: "copy", name: "Lab-Event", mimeType: folderType }];
+  duplicate.data.copy = duplicate.data.post;
+  await assert.rejects(collectDriveGallery("root", [], duplicate.client), /Duplicate post ID: lab-event/);
+  duplicate.data.otherYear = [duplicate.data.root[0]];
+  duplicate.data.root[0] = { id: "otherYear", name: "2022", mimeType: folderType };
+  await assert.rejects(collectDriveGallery("root", [], duplicate.client), /Duplicate post ID: lab-event.*2023\/Lab-Event/);
+});
+
+test("does not recurse into arbitrary folders, shortcuts, or deeper year containers", async () => {
+  const hidden = fixture();
+  const listed = [];
+  hidden.client.list = async (id) => { listed.push(id); return hidden.data[id]; };
+  hidden.data.root = [
+    { id: "notes", name: "private-notes", mimeType: folderType },
+    { id: "year", name: "2022", mimeType: folderType },
+    { id: "link", name: "2023", mimeType: "application/vnd.google-apps.shortcut" },
+  ];
+  hidden.data.notes = [{ id: "secret", name: "event", mimeType: folderType }];
+  hidden.data.year = [{ id: "deeper", name: "2021", mimeType: folderType }];
+  hidden.data.deeper = [{ id: "secret", name: "event", mimeType: folderType }];
+  assert.deepEqual(await collectDriveGallery("root", [], hidden.client), { posts: [], assets: [] });
+  assert.ok(!listed.includes("secret"));
+  assert.ok(!listed.includes("link"));
+});
+
+test("keeps legacy numeric post folders and fails closed on unreadable year contents", async () => {
+  const legacy = fixture();
+  legacy.data.root[0].name = "2022";
+  assert.equal((await collectDriveGallery("root", [], legacy.client)).posts[0].id, "2022");
+  const broken = fixture();
+  broken.data.root = [{ id: "year", name: "2022", mimeType: folderType }];
+  broken.client.list = async (id) => {
+    if (id === "year") throw new Error("Year folder inaccessible");
+    return broken.data[id];
+  };
+  await assert.rejects(collectDriveGallery("root", [], broken.client), /Year folder inaccessible/);
+});

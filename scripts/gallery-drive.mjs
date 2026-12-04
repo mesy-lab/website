@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { JWT } from "google-auth-library";
-import { checkExpectedMedia, extensions, mediaAlt, normalizePostId, validatePost } from "./sync-gallery.mjs";
+import { checkExpectedMedia, extensions, isYearFolder, mediaAlt, normalizePostId, validatePost } from "./sync-gallery.mjs";
 
 const folderType = "application/vnd.google-apps.folder";
 const maxFileSize = 50 * 1024 * 1024;
@@ -78,29 +78,40 @@ export function createDriveClient(auth, fetcher = fetch) {
   };
 }
 
+async function* drivePostFolders(client, parentId, allowYears = true, prefix = "") {
+  const folders = (await client.list(parentId)).filter((file) => file.mimeType === folderType);
+  for (const folder of folders.sort((a, b) => a.name.localeCompare(b.name))) {
+    const label = `${prefix}${folder.name}`;
+    const files = await client.list(folder.id);
+    if (allowYears && isYearFolder(folder.name) && !files.some((file) => file.name === "post.json")) {
+      yield* drivePostFolders(client, folder.id, false, `${label}/`);
+    } else {
+      yield { folder, files, label };
+    }
+  }
+}
+
 export async function collectDriveGallery(folderId, existingIds = [], client = createDriveClient(createDriveAuth())) {
   if (!/^[\w-]+$/.test(folderId)) throw new Error("Invalid configured Drive folder ID");
   const root = await client.folder(folderId);
   if (root.mimeType !== folderType || root.trashed) throw new Error("The configured Drive source is not an available folder.");
-  const folders = (await client.list(folderId)).filter((file) => file.mimeType === folderType);
   const posts = [];
   const assets = [];
   const ids = new Set(existingIds.map(normalizePostId));
   let totalSize = 0;
-  for (const folder of folders.sort((a, b) => a.name.localeCompare(b.name))) {
-    const files = await client.list(folder.id);
+  for await (const { folder, files, label } of drivePostFolders(client, folderId)) {
     const metadata = files.filter((file) => file.name === "post.json");
     if (metadata.length === 0) continue;
-    if (metadata.length !== 1) throw new Error(`${folder.name}: duplicate post.json files`);
+    if (metadata.length !== 1) throw new Error(`${label}: duplicate post.json files`);
     let post;
     try { post = JSON.parse((await client.download(metadata[0], 1024 * 1024)).toString("utf8").replace(/^\uFEFF/, "")); }
-    catch { throw new Error(`${folder.name}: could not read post.json; upload a valid JSON file, not a Google Docs document.`); }
+    catch { throw new Error(`${label}: could not read post.json; upload a valid JSON file, not a Google Docs document.`); }
     if (post?.published !== true) continue;
     const id = normalizePostId(folder.name);
     validatePost(post, id);
-    if (ids.has(id)) throw new Error(`Duplicate post ID: ${id} (folder: ${folder.name})`);
+    if (ids.has(id)) throw new Error(`Duplicate post ID: ${id} (folder: ${label})`);
     ids.add(id);
-    checkExpectedMedia(post, files.filter((file) => !file.mimeType.startsWith("application/vnd.google-apps.")).map((file) => file.name), folder.name);
+    checkExpectedMedia(post, files.filter((file) => !file.mimeType.startsWith("application/vnd.google-apps.")).map((file) => file.name), label);
     const media = [];
     for (const file of files.sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }))) {
       const ext = path.extname(file.name).toLowerCase();

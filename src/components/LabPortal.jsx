@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from "react";
 import { createClient } from "@supabase/supabase-js";
-import { ArrowRight, BriefcaseBusiness, CircleUserRound, Clock3, FolderKanban, LockKeyhole, LogOut, RefreshCw, ShoppingBag, Users } from "lucide-react";
+import { ArrowRight, BriefcaseBusiness, CalendarDays, CircleUserRound, Clock3, FolderKanban, LockKeyhole, LogOut, RefreshCw, ShoppingBag, Users } from "lucide-react";
 import ResearchProjects from "./ResearchProjects.jsx";
 import { SignatureProfile } from "./Signatures.jsx";
 import { portalConfigured, portalKey, portalUrl } from "../portalConfig.js";
 import "./lab-portal.css";
 
 const TravelDocuments = React.lazy(() => import("./TravelDocuments.jsx"));
+const LabSchedule = React.lazy(() => import("./LabSchedule.jsx"));
 const PurchaseDocuments = React.lazy(() => import("./PurchaseDocuments.jsx"));
 function portalPage() {
-  return { "#travel": "travel", "#purchase": "purchase", "#receipt": "purchase", "#approvals":"purchase" }[location.hash] || "profile";
+  return { "#schedule":"schedule", "#travel": "travel", "#purchase": "purchase", "#receipt": "purchase", "#approvals":"purchase" }[location.hash] || "profile";
 }
 
 const needsHttps = location.protocol === "http:" && location.hostname === "mesy.hanyang.ac.kr";
@@ -218,6 +219,7 @@ export function Workspace({ email, logout, request = rpc }) {
   const [account, setAccount] = useState(null);
   const [rows, setRows] = useState(null);
   const [page, setPage] = useState(portalPage);
+  const [trip, setTrip] = useState(null);
   const purchaseDirty = React.useRef(false);
   const [editingProject, setEditingProject] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -276,10 +278,11 @@ export function Workspace({ email, logout, request = rpc }) {
   }, [account, busy, run]);
 
   const active = account?.status === "active";
-  function switchPage(page) {
+  function switchPage(page, preset = null) {
     if (page === "purchase" && ["#receipt","#approvals"].includes(location.hash)) return;
     if (page !== "purchase" && purchaseDirty.current && !window.confirm("작성 중인 구매 서류가 사라집니다. 이동할까요?")) return;
-    history.replaceState(null, "", location.pathname + (["travel", "purchase"].includes(page) ? "#" + page : ""));
+    setTrip(preset);
+    history.replaceState(null, "", location.pathname + (["travel", "purchase","schedule"].includes(page) ? "#" + page : ""));
     setMessage("");
     setError("");
     if (page === "members") return run("members");
@@ -307,6 +310,9 @@ export function Workspace({ email, logout, request = rpc }) {
             <button aria-pressed={page === "projects"} disabled={busy || editingProject} onClick={() => switchPage("projects")}>
               <FolderKanban size={17} /> 연구과제
             </button>
+            <button aria-pressed={page === "schedule"} disabled={busy || editingProject} onClick={() => switchPage("schedule")}>
+              <CalendarDays size={17} /> 연구실 일정
+            </button>
             <button aria-pressed={page === "travel"} disabled={busy || editingProject} onClick={() => switchPage("travel")}>
               <BriefcaseBusiness size={17} /> 출장 서류
             </button>
@@ -324,9 +330,14 @@ export function Workspace({ email, logout, request = rpc }) {
             <React.Suspense fallback={<p role="status">구매 서류를 여는 중입니다…</p>}>
               <PurchaseDocuments account={account} request={request} dirty={purchaseDirty} client={client} localClient={localClient} />
             </React.Suspense>
+          ) : page === "schedule" ? (
+            <React.Suspense fallback={<p role="status">일정을 여는 중입니다…</p>}>
+              <LabSchedule key={account.id+account.role} account={account} request={request} client={client}
+                travel={item=>switchPage("travel",item)} />
+            </React.Suspense>
           ) : page === "travel" ? (
             <React.Suspense fallback={<p role="status">출장 서류를 여는 중입니다…</p>}>
-              <TravelDocuments account={account} client={localClient} />
+              <TravelDocuments account={account} client={localClient} trip={trip} />
             </React.Suspense>
           ) : page === "projects" ? (
             <ResearchProjects key={account.role} account={account} request={request} onEditing={setEditingProject} />

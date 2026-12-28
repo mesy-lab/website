@@ -97,11 +97,11 @@ function Attachment({ item, index, total, change, locked }) {
   );
 }
 
-export default function TravelDocuments({ account, client }) {
+export default function TravelDocuments({ account, client, trip }) {
   const picker = useRef(null);
   const [entries, setEntries] = useState([]);
-  const [date, setDate] = useState("");
-  const [destination, setDestination] = useState("");
+  const [date, setDate] = useState(trip?.first_day || "");
+  const [destination, setDestination] = useState(trip?.place?.slice(0,45) || "");
   const [result, setResult] = useState(null);
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");

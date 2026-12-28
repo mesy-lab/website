@@ -2,6 +2,10 @@ import { readFile, readdir } from "node:fs/promises";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
+import { balance, calendarItems, charges, term, add, working, occurrences } from "../src/schedule.js";
+import { googleEvent, readEvent } from "../supabase/functions/lab-calendar/calendar.js";
+import { leaveBook } from "../src/leaveExport.js";
+import { unzipSync, strFromU8 } from "fflate";
 
 async function setup(t) {
   const db = new PGlite();
@@ -9,6 +13,7 @@ async function setup(t) {
   await db.exec(`
     create role anon;
     create role authenticated;
+    create role service_role;
     create schema auth;
     create schema storage;
     create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
@@ -47,6 +52,95 @@ async function setup(t) {
     (await db.query("select public.lab_projects($1,$2) as result", [action, payload])).rows[0].result;
   return { db, admin, student, other, password, as, call, projects };
 }
+
+test("Calendar access, leave limits, approval, privacy, sync and cancellation",async t=>{
+  const {db,admin,student,other,call,as}=await setup(t);
+  const rpc=async (action="list",payload={})=>(await db.query("select public.lab_schedule($1,$2) as d",[action,payload])).rows[0].d;
+  const queue=async ()=>(await db.query("select public.lab_calendar_flush() as d")).rows[0].d;
+  for (const id of [student,other]) {
+    await as(id); await call("request",{name:"구성원"});
+    await assert.rejects(rpc());
+    await as(admin); await call("approve",{id});
+  }
+  await as(student);
+  await assert.rejects(queue());
+  await assert.rejects(db.query("select * from mesy_private.calendar_items"));
+  const y=Math.max(2030,Number((await rpc()).today.slice(0,4))+1);
+  const boundary=y+"-08-31";
+  let first=boundary, last=add(boundary,1);
+  while(!working(first,[]))first=add(first,-1);
+  while(!working(last,[]))last=add(last,1);
+  const leave={kind:"full",first_day:first,last_day:last,reason:"개인 사유"};
+  await assert.rejects(rpc("mode",{auto:true}));
+  await assert.rejects(rpc("event",{...leave,kind:"lab",title:"관리자 일정"}));
+  await assert.rejects(rpc("event",{...leave,title:"직접 승인"}));
+  const applied=await rpc("apply",leave);
+  const [item]=applied.items;
+  assert.equal(item.status,"pending");
+  assert.equal(balance(applied,student,term(first)).left,6);
+  assert.equal(balance(applied,student,term(last)).left,6);
+  await assert.rejects(rpc("approve",item));
+  await assert.rejects(rpc("apply",leave),/overlap_leave/);
+  await assert.rejects(rpc("apply",{...leave,first_day:add(first,-20),last_day:add(first,-1)}),/leave_limit/);
+  await as(other);
+  assert.equal((await rpc()).items.length,0);
+  await assert.rejects(rpc("cancel",item));
+  await as(admin);
+  await assert.rejects(rpc("allowance",{member_id:student,term:term(last),days:0.5}),/leave_limit/);
+  await rpc("allowance",{member_id:student,term:term(last),days:1});
+  const [approved]=(await rpc("approve",item)).items;
+  assert.equal(approved.reason,leave.reason);
+  await assert.rejects(rpc("reject",item),/stale_item/);
+  await as(other);
+  const publicData=await rpc();
+  assert.equal(publicData.items[0].reason,undefined);
+  assert.equal(publicData.allowances.length,0);
+  await db.exec("set role service_role");
+  const [job]=await queue();
+  assert.equal(job.reason,undefined);
+  assert.equal(googleEvent(job).description,"");
+  assert.equal(googleEvent(job).end.date,add(last,1));
+  assert.deepEqual(await queue(),[]);
+  await db.query("select public.lab_calendar_flush($1,$2)",[job.id,job.revision]);
+  await as(student);
+  await assert.rejects(rpc("apply",{kind:"am",first_day:add(last,7),last_day:add(last,7)}),/leave_limit/);
+  const cancelled=await rpc("cancel",approved);
+  assert.equal(balance(cancelled,student,term(first)).left,7);
+  await db.exec("set role service_role");
+  assert.equal((await queue())[0].status,"cancelled");
+  await as(admin); await rpc("mode",{auto:true}); await rpc("holiday",{first_day:first});
+  await as(student);
+  const half={kind:"am",first_day:first,last_day:first};
+  await assert.rejects(rpc("apply",half),/no_workday/);
+  const am=await rpc("apply",{...half,first_day:last,last_day:last});
+  assert.equal(balance(am,student,term(last)).planned,0.5);
+  const pm=await rpc("apply",{kind:"pm",first_day:last,last_day:last});
+  assert.equal(balance(pm,student,term(last)).left,0);
+  const trip=(await rpc("event",{...leave,kind:"trip",title:"학회"})).items.find(x=>x.kind==="trip");
+  await as(other);
+  await assert.rejects(rpc("event",{...trip,title:"다른 사람 출장"}));
+  await as(admin); await call("disable",{id:student});
+  await as(student); await assert.rejects(rpc());
+});
+
+test("Academic terms, leap days, Google date conversion, recurrence and private XLSX",()=>{
+  assert.equal(term("2028-02-29"),"2027-09-01");
+  assert.deepEqual(charges({first_day:"2028-02-28",last_day:"2028-03-02",kind:"full"},["2028-03-01"]),
+    {"2027-09-01":2,"2028-03-01":1});
+  const x={first_day:"2027-08-31",last_day:"2027-08-31",kind:"lab",weeks:3,status:"approved",begins:"10:00:00",finishes:"11:00:00"};
+  const local={...x,id:"entry",title:"원본",weeks:1,dirty:false};
+  const remote={connected:true,from:"2027-08-01",to:"2027-09-04",items:[{...local,id:"google",portalId:"entry",title:"변경"}]};
+  assert.deepEqual(calendarItems([local],remote).map(e=>e.title),["변경"]);
+  assert.deepEqual(calendarItems([{...local,dirty:true}],remote).map(e=>e.title),["원본"]);
+  assert.equal(occurrences([x])[2].first_day,"2027-09-14");
+  assert.equal(readEvent(googleEvent(x),"lab").begins,"10:00");
+  assert.equal(readEvent({...googleEvent(x),visibility:"private"},"lab"),null);
+  assert.equal(readEvent(googleEvent({...x,begins:null,finishes:null}),"lab").last_day,x.first_day);
+  const book=leaveBook(2027,[],[{...x,name:"=a&b",reason:"sensitive",kind:"am"}],[]);
+  const sheet=strFromU8(unzipSync(book)["xl/worksheets/sheet2.xml"]);
+  assert.match(sheet,/=a&amp;b/);
+  assert.doesNotMatch(sheet,/sensitive|<f>/);
+});
 
 test("private signature access, frozen submissions, atomic approval and Storage policies",async t=>{
   const {db,admin,student,other,call,as}=await setup(t);

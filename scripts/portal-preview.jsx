@@ -3,6 +3,7 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import "../src/styles.css";
 import { Workspace } from "../src/components/LabPortal.jsx";
+import { previewSchedule } from "./schedule-preview.js";
 
 const accounts = {
   student: { id: "student", email: "new@example.org", status: "new", role: "member" },
@@ -42,6 +43,7 @@ function previewProjects(user, action, payload) {
 function render() {
   const user = accounts[actor.value];
   async function request(action, payload = {}, endpoint) {
+    if (endpoint === "lab_schedule") return previewSchedule(accounts,user,action,payload);
     if (endpoint === "lab_projects") return previewProjects(user, action, payload);
     if (action === "members") return Object.values(accounts).filter(row => row.status !== "new");
     if (action === "request") Object.assign(user, payload, { status: "pending" });

@@ -1,4 +1,6 @@
 import React from "react";
+import { LockKeyhole } from "lucide-react";
+import { portalConfigured } from "./portalConfig.js";
 import HomePage from "./components/HomePage.jsx";
 import GalleryNews from "./components/GalleryNews.jsx";
 import ProfessorProfile from "./components/ProfessorProfile.jsx";
@@ -12,6 +14,7 @@ import {
 } from "./data/howWeWork.js";
 
 const BASE_PATH = (import.meta.env.BASE_URL || "/").replace(/\/$/, "");
+const LabPortal = React.lazy(() => import("./components/LabPortal.jsx"));
 const SCHOLAR_URL =
   "https://scholar.google.co.kr/citations?hl=ko&user=slQXBPoAAAAJ&view_op=list_works&sortby=pubdate";
 const YOUTUBE_URL = "https://www.youtube.com/@mesylab_hyu";
@@ -294,6 +297,11 @@ function Header() {
               {group.label}
             </a>
           ),
+        )}
+        {(portalConfigured || import.meta.env.DEV) && (
+          <a className="portal-link" href={withBase("/portal/")} aria-current={isActive("/portal") ? "page" : undefined}>
+            <LockKeyhole size={15} aria-hidden="true" /> Lab Portal
+          </a>
         )}
       </nav>
     </header>
@@ -941,6 +949,11 @@ function App() {
   if (current.startsWith("/publications/")) page = <Publications slug={current.split("/").pop()} />;
   if (current === "/gallery-news") page = <GalleryNews />;
   if (current === "/contact") page = <Contact />;
+  if (current === "/portal") page = (
+    <React.Suspense fallback={<p className="section" role="status">포털을 여는 중입니다…</p>}>
+      <LabPortal />
+    </React.Suspense>
+  );
   if (current === "/recruit") page = <Recruitment withBase={withBase} />;
 
   return (

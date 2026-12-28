@@ -113,6 +113,25 @@ a {
   border-color: var(--warm);
 }
 
+.site-nav > .portal-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 12px;
+  white-space: nowrap;
+  color: var(--navy);
+  border: 1px solid var(--navy);
+  border-radius: 8px;
+}
+
+.site-nav > .portal-link:hover,
+.site-nav > .portal-link[aria-current] {
+  color: white;
+  border-color: var(--navy);
+  background: var(--navy);
+}
+
 .nav-item {
   position: relative;
 }
@@ -1825,7 +1844,14 @@ a {
   }
 }
 
-@media (max-width: 900px) {
+@media (min-width: 1051px) and (max-width: 1280px) {
+  .site-header { padding-inline: 22px; gap: 16px; }
+  .site-header .brand { min-width: 180px; }
+  .site-header .lab-logo--wide-dark { width: 180px; }
+  .site-nav { gap: 12px; font-size: 13px; }
+}
+
+@media (max-width: 1050px) {
   .site-header {
     align-items: flex-start;
   }
@@ -1837,6 +1863,8 @@ a {
   .site-nav {
     position: absolute;
     inset: 78px 20px auto 20px;
+    max-height: calc(100dvh - 94px);
+    overflow-y: auto;
     display: none;
     flex-direction: column;
     align-items: stretch;
@@ -1850,6 +1878,10 @@ a {
   .site-nav.open {
     display: flex;
   }
+
+  .site-nav > * { flex-shrink: 0; }
+  .site-nav > .portal-link { order: -1; }
+  .site-nav .dropdown-menu a { white-space: normal; }
 
   .nav-item {
     width: 100%;
@@ -1870,7 +1902,9 @@ a {
   .dropdown-menu::before {
     display: none;
   }
+}
 
+@media (max-width: 900px) {
   .card-grid.two,
   .card-grid.three,
   .news-grid,

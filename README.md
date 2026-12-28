@@ -41,6 +41,10 @@ These are excluded by `.gitignore`.
 
 GitHub Actions deploys `main` to GitHub Pages and imports published Drive content on scheduled runs. The production domain is `mesy.hanyang.ac.kr`. The build uses `actions/configure-pages`'s `base_path` output so assets and navigation use `/` on the custom domain and `/website/` on the default repository URL.
 
+## Lab Portal
+
+The members-only portal at `/portal/` uses Supabase Auth with Google and a private membership table. Follow the [setup and administrator guide](docs/lab-portal.md). The production navigation link is enabled only when both public project variables are configured. Run `npm run test:portal` to test permissions locally with PGlite.
+
 ## Graduate recruitment
 
 The home page displays the temporary Hanyang University / KIMM graduate recruitment notice on the first visit in each browser tab. Closing it (including Escape) or following Learn More & Apply dismisses it for the current tab session. The popup links to `/recruit` and KIMM School. General recruitment links in the home-page body remain linked to `/contact`. The Recruit navigation item opens `/recruit` for the time-limited KIMM program announcement. The notice uses a native modal dialog, with independently scrollable content and visible close/application controls on small screens.

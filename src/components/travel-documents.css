@@ -1,0 +1,35 @@
+.travel fieldset { padding: 0; border: 0; margin: 22px 0 0; min-width: 0; }
+.travel label { min-width: 0; }
+.travel small { display: block; color: #52647a; font-weight: 400; font-size: 13px; margin-top: 5px; }
+.travel-drive, .travel-result strong { display: flex; gap: 9px; align-items: center; }
+.travel-drive { color: #264d70; font-size: 14px; background: #edf4fa; padding: 12px 16px; border-radius: 9px; }
+.travel-drive svg { flex: none; }
+.travel-setup { margin-block: 12px; font-size: 14px; }
+.travel-setup summary { cursor: pointer; font-weight: 600; }
+.travel-setup label, .travel-setup .portal-controls { margin-block: 12px; }
+.travel .travel-drop {
+  width: 100%; padding: 28px 14px; flex-direction: column; font-size: 16px;
+  margin-block: 24px; border: 1px dashed #7094b2; background: #f7fafd;
+}
+.travel .travel-drop.over, .travel .travel-drop:hover { background: #e2f0ff; border-color: #215f94; }
+.travel-drop > * { pointer-events: none; }
+.travel ol { padding: 0; list-style: none; }
+.travel-item {
+  display: grid; align-items: center; grid-template-columns: 24px 48px minmax(0,1fr) auto;
+  gap: 10px; font-size: 14px; padding-block: 14px; border-top: 1px solid var(--line);
+}
+.travel-item > span { font-weight: 700; color: #52647a; text-align: center; }
+.travel-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 6px; overflow: hidden; background: var(--soft); }
+.travel-icon img { width: 48px; height: 48px; object-fit: contain; }
+.travel-item .portal-controls { gap: 5px; }
+.travel-item button { padding: 8px; min-height: 36px; min-width: 36px; }
+.travel-item button:disabled { opacity: .36; }
+.travel-result { margin-top: 16px; padding: 18px; color: #15553f; background: #eaf7f2; border-radius: 9px; }
+.travel-result .portal-controls { margin-top: 14px; gap: 20px; }
+.travel a { color: #174b7c; text-decoration: underline; font-size: 14px; font-weight: 700; }
+@media (max-width: 600px) {
+  .travel-item { grid-template-columns: 20px 48px minmax(0,1fr); }
+  .travel-item .portal-controls { grid-column: 2 / -1; justify-content: flex-end; }
+  .travel .portal-actions { flex-wrap: wrap; }
+  .travel .portal-actions .portal-primary { order: -1; }
+}

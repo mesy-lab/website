@@ -45,6 +45,9 @@ jobs:
       - name: Test Students import
         run: npm run test:students
 
+      - name: Test Lab Portal permissions
+        run: npm run test:portal
+
       - name: Import published Gallery posts from Drive
         if: vars.GALLERY_SYNC_MODE == 'google-drive-api'
         run: npm run gallery:sync:drive
@@ -65,6 +68,8 @@ jobs:
         run: npm run build
         env:
           VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}/
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5

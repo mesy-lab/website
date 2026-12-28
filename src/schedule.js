@@ -1,3 +1,5 @@
+import { leaveOwner } from "../supabase/functions/lab-calendar/leave.js";
+
 export const kinds = {
   lab: "연구실",
   trip: "학회·출장",
@@ -7,7 +9,7 @@ export const kinds = {
   other: "기타",
 };
 export const types = { full: "종일 휴가", am: "오전 반차", pm: "오후 반차" };
-export const statuses = { pending: "승인 대기", approved: "승인", rejected: "반려", cancelled: "취소" };
+export const statuses = { pending: "승인 대기", approved: "승인", rejected: "반려", cancelled: "취소", google: "Google 휴가" };
 export const isLeave = (item) => Object.hasOwn(types, item.kind);
 export const category = (item) =>
   item.source === "professor" ? "professor" : isLeave(item) ? "leave" : item.kind;
@@ -38,11 +40,40 @@ export function charges(x, holidays) {
   }
   return byTerm;
 }
+// The database already combines Google copies. Keep only the half days that
+// are not covered by an approved or pending portal application.
+export function googleUsage(data, exclude) {
+  if (!data.googleDays?.length) return [];
+  const reserved = new Map();
+  for (const x of data.items) {
+    if (x.external || x.id === exclude || !isLeave(x) || !["approved", "pending"].includes(x.status)) continue;
+    for (const day of charged(x, data.holidays)) {
+      const key = x.owner_id + "/" + day;
+      reserved.set(key, (reserved.get(key) || 0) | (x.kind === "full" ? 3 : x.kind === "am" ? 1 : 2));
+    }
+  }
+  const names = new Map(data.members?.map(m => [m.id, m.name]));
+  return data.googleDays.flatMap(({owner_id, day, slots}) => {
+    const key = owner_id + "/" + day;
+    const extra = slots & ~(reserved.get(key) || 0);
+    if (!extra || !working(day, data.holidays)) return [];
+    const kind = extra === 3 ? "full" : extra === 1 ? "am" : "pm";
+    return [{ id: "usage/" + key, owner_id, name: names.get(owner_id), kind, first_day: day,
+      last_day: day, status: "google", title: types[kind], external: true }];
+  });
+}
+
 export function balance(data, id, key, exclude) {
   const allowance = data.allowances.find((t) => t.member_id === id && t.term === key)?.days ?? 7;
   let used = 0,
     planned = 0,
     pending = 0;
+  for (const x of googleUsage(data, exclude)) {
+    if (x.owner_id !== id || term(x.first_day) !== key) continue;
+    const cost = x.kind === "full" ? 1 : 0.5;
+    if (x.first_day <= data.today) used += cost;
+    else planned += cost;
+  }
   for (const item of data.items) {
     if (
       !isLeave(item) ||
@@ -87,18 +118,7 @@ export const period = (x) =>
   (x.last_day !== x.first_day ? " ~ " + x.last_day : "") +
   (x.begins ? " · " + x.begins.slice(0, 5) + "–" + x.finishes.slice(0, 5) : "");
 
-// A name is only a display hint for the roster, never a leave account identifier.
-function leaveOwner(title, members) {
-  const tokens = title
-    .normalize("NFC")
-    .replace(/(?:오전|오후)?\s*(?:반차|휴가|연차)/gu, " ")
-    .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const matches = members.filter(m => tokens.includes(m.name.normalize("NFC").trim()));
-  return matches.length === 1 ? matches[0].id : undefined;
-}
-
-// Google supplies the displayed dates. Leave balances and approval history
-// continue to use only the original portal records, even after a Google edit.
+// Calendar occurrences are display-only. Accounting uses the complete server snapshot.
 export function calendarItems(items, google, members = []) {
   const local = occurrences(items);
   if (!google?.connected) return local;
@@ -113,7 +133,7 @@ export function calendarItems(items, google, members = []) {
   for (const x of google.items) {
     if (x.source === "leave") {
       if (!x.portalId) {
-        visible.push({ ...x, owner_id: leaveOwner(x.title, members) });
+        visible.push({ ...x, owner_id: "owner_id" in x ? x.owner_id : leaveOwner(x.title, members) });
       } else if (shared.has(x.portalId)) {
         const base = shared.get(x.portalId);
         visible.push({ ...x, owner_id: base.owner_id, original: base });

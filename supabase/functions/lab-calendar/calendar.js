@@ -55,13 +55,16 @@ export function readEvent(event, kind, professorId = null, ordinal = 0) {
     // guest data, or a private event from the leave calendar.
     if (!event.summary?.trim()) return null;
     const title = event.summary.trim();
-    const half = title.match(/(오전|오후)\s*반차/);
+    const half = title.includes("반차");
+    const part = /오전/.test(title) ? "am" : /오후/.test(title) ? "pm" :
+      slot.begins ? (slot.begins < "12:00" ? "am" : "pm") : null;
     return {
       ...slot,
       id: "google-leave-" + event.id,
       portalId: event.extendedProperties?.private?.mesyId,
       source: "leave",
-      kind: half ? (half[1] === "오전" ? "am" : "pm") : "full",
+      kind: half && part ? part : "full",
+      ...(half && !part ? { unclearHalf: true } : {}),
       title,
     };
   }

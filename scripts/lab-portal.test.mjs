@@ -5,6 +5,8 @@ import { PGlite } from "@electric-sql/pglite";
 import { balance, calendarItems, category, charges, term, add, working, occurrences, absent } from "../src/schedule.js";
 import { accessRole, calendarKey, googleEvent, pull, push, readEvent } from "../supabase/functions/lab-calendar/calendar.js";
 import { leaveBook } from "../src/leaveExport.js";
+import { googleUsage } from "../src/schedule.js";
+import { leaveOwner, leaveSnapshot, leaveWindow } from "../supabase/functions/lab-calendar/leave.js";
 import { unzipSync, strFromU8 } from "fflate";
 
 async function setup(t) {
@@ -194,7 +196,7 @@ test("Professor calendar is read only, filterable and never discloses private bu
   assert.doesNotMatch(JSON.stringify(items.slice(1)),/안건|면담|회의실|secret/);
 });
 
-test("Google leave imports follow edits and moves, while approvals and allowances stay in the portal", async t=>{
+test("Google leave display tracks edits and moves independently from the accounting snapshot", async t=>{
   const raw={id:"moved",iCalUID:"shared",summary:"이연구_휴가",location:"hidden",description:"hidden",
     attendees:[{displayName:"hidden"}],htmlLink:"https://calendar.google.com/hidden",
     start:{date:"2027-08-30"},end:{date:"2027-09-02"}};
@@ -233,6 +235,77 @@ test("Google leave imports follow edits and moves, while approvals and allowance
   assert.equal(calendarItems([base],{...google,items:[],leaveLoaded:false}).length,1);
   assert.equal(calendarItems([{...base,dirty:true}],edited)[0].first_day,base.first_day);
   assert.equal(calendarItems([{...base,status:"cancelled"}],edited).length,0);
+});
+
+test("Google leave names, aliases, half days, academic years and export markers",()=>{
+  const roster=[{id:"a",name:"이연구"},{id:"b",name:"최학생"},{id:"c",name:"김교수",student:false}];
+  assert.equal(leaveOwner("연구 가족여행",roster),"a");
+  assert.equal(leaveOwner("이연구휴가",roster),"a");
+  for (const title of ["구 여행","연구실","이연구, 최학생","김교수 휴가","모르는 이름"])
+    assert.equal(leaveOwner(title,roster),undefined);
+  assert.equal(leaveOwner("연구 휴가",[...roster,{name:"박연구",id:"d"}]),undefined);
+  const raw={id:"manual",summary:"연구 오후 반차",start:{date:"2027-01-05"},end:{date:"2027-01-06"}};
+  const e=readEvent(raw,"leave");
+  assert.deepEqual(leaveSnapshot([e,{...e,portalId:"origin"},{...e,id:"google-leave-ae5"+"a".repeat(32)},
+    readEvent({...raw,summary:"연구 반차"},"leave"),{...e,source:"professor"}],roster),
+    [{owner_id:"a",first_day:"2027-01-05",last_day:"2027-01-05",slots:2}]);
+  assert.deepEqual(leaveWindow("2027-01-01"),{a:"2025-03-01",b:"2028-02-29"});
+});
+
+test("Only trusted Google snapshots change usage, overlap is charged once and limits hold on the server",async t=>{
+  const {db,admin,student,other,call,as}=await setup(t);
+  const rpc=async (action="list",payload={})=>(await db.query("select public.lab_schedule($1,$2) as d",[action,payload])).rows[0].d;
+  for(const [id,name] of [[student,"이연구"],[other,"김학생"]]){
+    await as(id); await call("request",{name}); await as(admin); await call("approve",{id});
+  }
+  const y=Math.max(2030,Number((await rpc()).today.slice(0,4))+1);
+  let d=y+"-08-31",n=y+"-09-01";
+  while(!working(d,[]))d=add(d,-1);
+  while(!working(n,[]))n=add(n,1);
+  const entry=(slots,first_day=d,last_day=d,owner_id=student)=>({owner_id,slots,first_day,last_day});
+  let clock=0;
+  const sync=async (rows,at=++clock)=>(await db.query(
+    "select public.lab_google_leave($1,$2,$3,$4) as ok",[y+"-03-01",(y+1)+"-02-28",new Date(at*1000).toISOString(),JSON.stringify(rows)])).rows[0].ok;
+  await assert.rejects(sync([]),/permission denied/);
+  await assert.rejects(db.query("select mesy_private.schedule_base('list','{}')"),/permission denied/);
+  await assert.rejects(db.query("select * from mesy_private.google_leave_days"),/permission denied/);
+  await as(student);
+  const [request]=(await rpc("apply",{kind:"am",first_day:d,last_day:d})).items;
+  await db.exec("set role service_role");
+  const rows=[entry(1),entry(1),entry(2),entry(3,d,n),entry(3,d,d,admin)];
+  assert.equal(await sync(rows),true);
+  assert.equal(await sync(rows),true);
+  assert.equal(await sync([],1),false);
+  await as(other);
+  assert.deepEqual((await rpc()).googleDays,[]);
+  await as(admin);
+  const data=await rpc();
+  assert.deepEqual(balance(data,student,term(d)),{allowance:7,used:0,planned:0.5,pending:0.5,left:6});
+  assert.equal(balance(data,student,term(n)).left,6);
+  assert.equal(balance(data,admin,term(d)).left,7);
+  assert.equal(googleUsage(data).find(x=>x.first_day===d).kind,"pm");
+  const approved=await rpc("approve",request);
+  assert.equal(balance(approved,student,term(d)).left,6);
+  assert.equal(balance({...approved,today:d},student,term(d)).used,1);
+  await assert.rejects(rpc("allowance",{member_id:student,term:term(d),days:0.5}),/leave_limit/);
+  await rpc("allowance",{member_id:student,term:term(d),days:1});
+  await as(student);
+  await assert.rejects(rpc("apply",{kind:"full",first_day:add(d,-7),last_day:add(d,-7)}),/leave_limit/);
+  await as(admin);
+  const holiday=await rpc("holiday",{first_day:n});
+  assert.equal(balance(holiday,student,term(n)).left,7);
+  await db.exec("set role service_role");
+  await sync([entry(3,n,add(n,15))]);
+  await as(student);
+  const moved=await rpc();
+  assert.equal(balance(moved,student,term(d)).left,0.5);
+  assert.ok(balance(moved,student,term(n)).left<0);
+  await as(other);
+  await rpc("apply",{kind:"full",first_day:d,last_day:d});
+  await db.exec("set role service_role");
+  await sync([]);
+  await as(student);
+  assert.equal(balance(await rpc(),student,term(n)).left,7);
 });
 
 test("Academic terms, leap days, Google date conversion, recurrence and private XLSX",()=>{

@@ -1,6 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 import { JWT } from "npm:google-auth-library@11.0.2";
 import { accessRole, calendarKey, pull, push } from "./calendar.js";
+import { leaveSnapshot, leaveWindow } from "./leave.js";
 
 const env = (name: string) => Deno.env.get(name) || "";
 const headers = {
@@ -21,7 +22,7 @@ Deno.serve(async (req) => {
   });
   const { data: account, error } = await user.rpc("lab_schedule", { action: "access", payload: {} });
   if (error || account?.active !== true) return json({}, 403);
-  const { from, to } = (await req.json().catch(() => ({}))) || {};
+  const { from, to, year } = (await req.json().catch(() => ({}))) || {};
   const date = (s: unknown) =>
     typeof s === "string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s));
   if (!date(from) || !date(to) || to < from || Date.parse(to) - Date.parse(from) > 93 * 86400000)
@@ -70,11 +71,24 @@ Deno.serve(async (req) => {
     const seen = new Set<string>();
     const items = [];
     let leaveLoaded = false;
+    let leaveSynced = false;
     try {
       const leaveSeen = new Set<string>();
-      items.push(...await pull(token, leave, "leave", from, to, leaveSeen));
+      const { a, b } = leaveWindow(from, year);
+      const all = await pull(token, leave, "leave", a, b, leaveSeen);
+      if (!Array.isArray(account.roster)) throw Error("missing_roster");
+      const entries = leaveSnapshot(all, account.roster);
+      if (from < a || to > b) {
+        const current = await pull(token, leave, "leave", from, to, new Set());
+        leaveSnapshot(current, account.roster);
+        items.push(...current);
+      } else {
+        items.push(...all.filter(x => x.first_day <= to && x.last_day >= from));
+      }
       for (const key of leaveSeen) seen.add(key);
       leaveLoaded = true;
+      const sync = await server.rpc("lab_google_leave", { a, b, observed: account.observed, entries });
+      leaveSynced = sync.data === true && !sync.error;
     } catch {
       // Do not suppress locally approved leave when Google cannot be read.
     }
@@ -91,8 +105,9 @@ Deno.serve(async (req) => {
     return json({
       connected: true,
       leaveLoaded,
+      leaveSynced,
       items,
-      retry: !leaveLoaded || professorFailed || results.some((x) => x.status === "rejected") || jobs.length === 10,
+      retry: !leaveSynced || professorFailed || results.some((x) => x.status === "rejected") || jobs.length === 10,
     });
   } catch {
     return json({ connected: false, retry: true });

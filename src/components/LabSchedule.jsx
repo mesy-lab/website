@@ -17,6 +17,7 @@ import {
   calendarItems,
   category,
   charges,
+  googleUsage,
   isLeave,
   kinds,
   label,
@@ -96,11 +97,13 @@ function Editor({ item, leave, account, data, events, save }) {
     },
   });
   const parts = leave
-    ? Object.entries(charges(v, data.holidays)).map(([t, cost]) => ({
-        t,
-        cost,
-        left: balance(data, account.id, t, v.id).left - cost,
-      }))
+    ? Object.keys(charges(v, data.holidays)).map(t => {
+        const before = balance(data, account.id, t, v.id).left;
+        const proposed = { ...v, id: "preview", status: "pending", owner_id: account.id };
+        const items = [...data.items.filter(x => x.id !== v.id), proposed];
+        const left = balance({ ...data, items }, account.id, t).left;
+        return { t, cost: before - left, left };
+      })
     : [];
   const conflicts = events.filter((x) => overlaps(x, v.first_day, v.last_day));
   const timed = !!v.begins || !!v.finishes;
@@ -445,9 +448,9 @@ function LeavePanel({ data, account, manage, year, changeYear, show, open, save 
   const keys = [year + "-03-01", year + "-09-01"];
   const admin = account.role === "admin";
   const [pending, onlyPending] = useState(false);
-  const records = data.items.filter(
+  const records = [...data.items, ...googleUsage(data)].filter(
     (x) => isLeave(x) && (manage || x.owner_id === account.id) && rowsInYear(x, year),
-  );
+  ).sort((a,b) => b.first_day.localeCompare(a.first_day));
   const visible = records.filter((x) => !pending || x.status === "pending");
   const summary = data.members.map((m) => ({ ...m, terms: keys.map((k) => balance(data, m.id, k)) }));
   return (
@@ -556,13 +559,17 @@ function LeavePanel({ data, account, manage, year, changeYear, show, open, save 
         학기별 기본 7일 · 이월 및 선사용 불가 · 대기 중인 신청도 잔여 일수에서 제외됩니다.
         {manage && admin ? " 부여 일수를 누르면 조정할 수 있습니다." : ""}
       </p>
+      <p>
+        Google 휴가는 학생 이름이 한 명에게만 일치할 때 반영됩니다. 포털 신청과 겹치는 시간은 한 번만 차감하며,
+        아래에는 추가로 차감된 근무일만 Google 휴가로 표시합니다.
+      </p>
       <div className="portal-row">
-        <h3>{manage ? "전체" : "내"} 신청 내역</h3>
+        <h3>{manage ? "전체" : "내"} 휴가 내역</h3>
         <button aria-pressed={pending} onClick={() => onlyPending(!pending)}>
           승인 대기 {records.filter((x) => x.status === "pending").length}건
         </button>
       </div>
-      {!visible.length && <p>표시할 신청이 없습니다.</p>}
+      {!visible.length && <p>표시할 휴가가 없습니다.</p>}
       {visible.map((x) => (
         <div className="sc-row" key={x.id}>
           <div>
@@ -578,7 +585,7 @@ function LeavePanel({ data, account, manage, year, changeYear, show, open, save 
           </div>
           <div className="portal-controls">
             <b>{statuses[x.status]}</b>
-            <button onClick={() => open(x)}>상세</button>
+            {x.status !== "google" && <button onClick={() => open(x)}>상세</button>}
             {manage && x.status === "pending" && x.owner_id !== account.id && (
               <>
                 <button onClick={() => show({ type: "reject", item: x })}>반려</button>
@@ -647,7 +654,12 @@ function Detail({ item: x, account, show, travel, save, data }) {
         <p>
           {x.original
             ? "Google 캘린더에 표시된 일정입니다. 승인 내역과 차감 일수는 휴가 관리에서 확인하세요."
-            : "Google 캘린더에서 등록한 휴가입니다. 포탈의 휴가 일수는 차감되지 않습니다."}
+            : !x.owner_id
+              ? "학생을 한 명으로 확인할 수 없어 차감하지 않습니다. Google 일정 제목에 학생의 성명을 입력하세요."
+              : x.unclearHalf
+                ? "반차 시간대가 없어 차감하지 않습니다. Google 제목에 오전 반차 또는 오후 반차로 표시하세요."
+                : (data.members.find(m => m.id === x.owner_id)?.name || "학생") +
+                  " · Google 휴가입니다. 주말·공휴일과 포털 신청에 이미 반영된 시간은 제외합니다."}
         </p>
       ) : leave && (
         <p>
@@ -693,6 +705,7 @@ export default function LabSchedule({ request, account, client, travel }) {
   const [refresh, again] = useState(0);
   const staff = account.role !== "member";
   const { from, to } = bounds(cursor);
+  const syncYear = page === "mine" || page === "management" ? year : yearOf(cursor);
   const rpc = (action = "list", payload = {}) => request(action, payload, "lab_schedule");
   useEffect(() => {
     let live = true;
@@ -730,7 +743,11 @@ export default function LabSchedule({ request, account, client, travel }) {
       }
       if (!client || !live) return;
       try {
-        const result = await client.functions.invoke("lab-calendar", { body: { from, to } });
+        const result = await client.functions.invoke("lab-calendar", { body: { from, to, year: syncYear } });
+        if (live && result.data?.leaveSynced) {
+          const refreshed = await rpc();
+          if (live) update(refreshed);
+        }
         if (live) setGoogle(result.error ? { connected: false } : { ...result.data, from, to });
       } catch {
         if (live) setGoogle({ connected: false });
@@ -741,13 +758,18 @@ export default function LabSchedule({ request, account, client, travel }) {
       live = false;
       clearInterval(tick);
     };
-  }, [from, to, refresh, busy, !!modal]);
+  }, [from, to, syncYear, refresh, busy, !!modal]);
   async function save(action, payload) {
     if (busy) return;
     lock(true);
     fail("");
     tell("");
     try {
+      if (client && (action === "apply" || action === "approve")) {
+        const targetYear = action === "apply" ? yearOf(payload.first_day) : year;
+        const sync = await client.functions.invoke("lab-calendar", { body: { from, to, year: targetYear } });
+        if (sync.data?.leaveSynced) update(await rpc());
+      }
       const result = await rpc(action, payload);
       update(result);
       show(null);
@@ -885,6 +907,9 @@ export default function LabSchedule({ request, account, client, travel }) {
         </button>
       </div>
       {alert}
+      {client && google && !google.leaveSynced && (
+        <p role="status">Google 휴가를 갱신하지 못했습니다. 마지막으로 동기화한 내역을 사용합니다.</p>
+      )}
       {notice && !modal && <p role="status">{notice}</p>}
       <div className="sc-nav">
         {Object.entries(nav).map(([k, t]) => (

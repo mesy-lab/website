@@ -2,8 +2,8 @@ import { readFile, readdir } from "node:fs/promises";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { balance, calendarItems, charges, term, add, working, occurrences } from "../src/schedule.js";
-import { googleEvent, readEvent } from "../supabase/functions/lab-calendar/calendar.js";
+import { balance, calendarItems, category, charges, term, add, working, occurrences, absent } from "../src/schedule.js";
+import { accessRole, calendarKey, googleEvent, pull, push, readEvent } from "../supabase/functions/lab-calendar/calendar.js";
 import { leaveBook } from "../src/leaveExport.js";
 import { unzipSync, strFromU8 } from "fflate";
 
@@ -64,6 +64,7 @@ test("Calendar access, leave limits, approval, privacy, sync and cancellation",a
   }
   await as(student);
   await assert.rejects(queue());
+  await assert.rejects(db.query("select public.lab_calendar_config()"), /permission denied/);
   await assert.rejects(db.query("select * from mesy_private.calendar_items"));
   const y=Math.max(2030,Number((await rpc()).today.slice(0,4))+1);
   const boundary=y+"-08-31";
@@ -121,6 +122,117 @@ test("Calendar access, leave limits, approval, privacy, sync and cancellation",a
   await assert.rejects(rpc("event",{...trip,title:"다른 사람 출장"}));
   await as(admin); await call("disable",{id:student});
   await as(student); await assert.rejects(rpc());
+});
+
+test("Read two calendars, skip private entries and duplicate invitations, and write only to intended calendars", async t=>{
+  const calls=[];
+  const event={id:"lab-event",iCalUID:"shared",summary:"세미나",start:{date:"2027-03-12"},end:{date:"2027-03-13"}};
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    const method=options.method||"GET";
+    calls.push({url,method,body:options.body});
+    if(method==="GET") {
+      if(url.includes("fields=accessRole"))return Response.json({accessRole:"writerWithoutPrivateAccess"});
+      const items=url.includes("/primary/") ? [
+        {...event,id:"copy"},
+        {...event,id:"secret",iCalUID:"hidden",visibility:"private"},
+        {id:"busy",start:event.start,end:event.end},
+        {...event,id:"other",iCalUID:"second",summary:"랩미팅"},
+      ] : [event];
+      return Response.json({items});
+    }
+    if(method==="POST"&&calls.filter(c=>c.method==="POST").length===2) return new Response(null,{status:409});
+    return new Response(null,{status:204});
+  });
+  const seen=new Set();
+  const read=id=>pull("test",id,"lab","2027-03-01","2027-03-31",seen);
+  assert.deepEqual((await read("lab")).map(x=>x.id),["google-lab-event"]);
+  assert.deepEqual((await read("primary")).map(x=>x.id),["google-other"]);
+  assert.equal(await accessRole("test","leave"),"writerWithoutPrivateAccess");
+  const x={id:crypto.randomUUID(),title:"세미나",first_day:"2027-03-12",last_day:"2027-03-12",kind:"lab"};
+  await push("test",calendarKey(x.kind),x);
+  await push("test",calendarKey(x.kind),{...x,title:"변경"});
+  await push("test",calendarKey(x.kind),{...x,status:"cancelled"});
+  await push("test",calendarKey("am"),{...x,id:crypto.randomUUID(),kind:"am",reason:"private reason",title:"오전 반차",name:"예시"});
+  const writes=calls.filter(c=>c.method!=="GET");
+  assert.deepEqual(writes.map(c=>c.method),["POST","POST","PATCH","DELETE","POST"]);
+  assert.ok(writes.slice(0,4).every(c=>c.url.includes("/lab/events")));
+  assert.match(writes[4].url,/\/leave\/events/);
+  assert.doesNotMatch(writes[4].body,/private reason/);
+});
+
+test("Professor calendar is read only, filterable and never discloses private busy details",async t=>{
+  const event={
+    id:"sensitive",iCalUID:"personal",summary:"면담",location:"회의실",description:"안건",
+    attendees:[{displayName:"hidden-guest"}],htmlLink:"https://calendar.google.com/sensitive",
+    extendedProperties:{private:{mesyId:"sensitive"}},
+    start:{dateTime:"2027-03-12T03:00:00Z"},end:{dateTime:"2027-03-12T04:00:00Z"},
+  };
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    assert.equal(options.method??"GET","GET");
+    if (url.includes("/lab/")) return Response.json({items:[{...event,iCalUID:"shared",start:{dateTime:"2027-03-12T12:00:00+09:00",timeZone:"Asia/Seoul"}}]});
+    assert.ok(!new URL(url).searchParams.get("fields").includes("attendees"));
+    return Response.json({items:[
+      {...event,iCalUID:"shared"},event,
+      {...event,iCalUID:"secret",visibility:"private"},
+      {...event,iCalUID:undefined,summary:undefined},
+      {...event,iCalUID:"secret-free",visibility:"private",transparency:"transparent"},
+      {...event,iCalUID:"cancelled",status:"cancelled"},
+    ]});
+  });
+  const seen=new Set();
+  await pull("test","lab","lab","2027-03-01","2027-03-31",seen);
+  const items=await pull("test","professor","lab","2027-03-01","2027-03-31",seen,"prof-id");
+  assert.equal(items.length,3);
+  assert.equal(items[0].title,"박지혁 교수 · 면담");
+  assert.equal(category(items[0]),"professor");
+  assert.equal(category({kind:"lab"}),"lab");
+  assert.equal(items[0].details,"안건");
+  assert.equal(items[0].place,"회의실");
+  assert.ok(items.every(x=>x.external&&x.owner_id==="prof-id"&&x.begins==="12:00"&&x.finishes==="13:00"));
+  assert.doesNotMatch(JSON.stringify(items),/sensitive|hidden-guest|portalId|htmlLink/);
+  assert.ok(items.slice(1).every(x=>x.title==="박지혁 교수 · 바쁨"));
+  assert.doesNotMatch(JSON.stringify(items.slice(1)),/안건|면담|회의실|secret/);
+});
+
+test("Google leave imports follow edits and moves, while approvals and allowances stay in the portal", async t=>{
+  const raw={id:"moved",iCalUID:"shared",summary:"이연구_휴가",location:"hidden",description:"hidden",
+    attendees:[{displayName:"hidden"}],htmlLink:"https://calendar.google.com/hidden",
+    start:{date:"2027-08-30"},end:{date:"2027-09-02"}};
+  t.mock.method(globalThis,"fetch",async url=>{
+    const fields=new URL(url).searchParams.get("fields");
+    if (url.includes("/leave/")) {
+      assert.doesNotMatch(fields,/attendees|description|location|htmlLink/);
+      return Response.json({items:[raw,{...raw,id:"private",iCalUID:"private",visibility:"private"},
+        {...raw,id:"cancelled",iCalUID:"cancel",status:"cancelled"}]});
+    }
+    return Response.json({items:[{...raw,id:"copy"}]});
+  });
+  const seen=new Set();
+  const from="2027-08-01",to="2027-09-05";
+  const items=await pull("test","leave","leave",from,to,seen);
+  assert.equal(items.length,1);
+  assert.doesNotMatch(JSON.stringify(items),/hidden/);
+  assert.deepEqual(await pull("test","primary","lab",from,to,seen),[]);
+  const google={connected:true,leaveLoaded:true,from,to,items};
+  const members=[{name:"이연구",id:"student"}];
+  const [entry]=calendarItems([],google,members);
+  assert.equal(entry.last_day,"2027-09-01");
+  assert.equal(category(entry),"leave");
+  assert.equal(entry.owner_id,"student");
+  assert.equal(absent([entry],"2027-08-31",[]).length,1);
+  assert.equal(balance({items:[entry],holidays:[],allowances:[],today:from},"student",term(from)).left,7);
+  assert.equal(calendarItems([],google,[...members,{name:"이연구",id:"duplicate"}])[0].owner_id,undefined);
+  assert.equal(readEvent({...raw,summary:"이연구 오후 반차"},"leave").kind,"pm");
+  const base={id:"approved",owner_id:"student",kind:"full",status:"approved",first_day:"2027-08-23",last_day:"2027-08-23",dirty:false};
+  const edited={...google,items:[{...items[0],portalId:base.id}]};
+  const [display]=calendarItems([base],edited,members);
+  assert.equal(calendarItems([base],edited,members).length,1);
+  assert.equal(display.first_day,"2027-08-30");
+  assert.equal(display.original.first_day,"2027-08-23");
+  assert.equal(calendarItems([base],{...google,items:[]}).length,0);
+  assert.equal(calendarItems([base],{...google,items:[],leaveLoaded:false}).length,1);
+  assert.equal(calendarItems([{...base,dirty:true}],edited)[0].first_day,base.first_day);
+  assert.equal(calendarItems([{...base,status:"cancelled"}],edited).length,0);
 });
 
 test("Academic terms, leap days, Google date conversion, recurrence and private XLSX",()=>{

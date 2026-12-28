@@ -21,9 +21,25 @@
 
 ### Google Calendar 연결
 
+운영 환경은 2026년 12월 28일에 연결했습니다. 연구실 Google 계정에서 **Schedule of MSLab**은 공통 일정의 조회·등록·변경에, **Mechatronics Hanyang**은 추가 조회에 사용합니다. 개인 계정으로 포탈에 로그인해도 이 설정이 적용됩니다. 캘린더 앱 자체의 접근 권한은 따로 관리합니다.
+
+**MESY Lab - 휴가**에서 직접 등록·수정하거나 다른 캘린더에서 옮긴 일정은 통합 캘린더에 초록색으로 표시합니다. 제목과 기간만 표시하고 비공개 일정은 제외합니다. 제목을 `이연구 휴가`, `이연구 오후 반차`처럼 적으면 이름이 한 사람에게만 일치할 때 구성원 필터와 부재표에도 반영됩니다. 이름이 일치하지 않으면 전체 구성원 보기에서 확인하세요. 제목에 개인 사유는 적지 마세요.
+
+Google에서 직접 추가한 휴가는 잔여 일수에서 차감하지 않습니다. 포탈 승인 건의 날짜를 Google에서 바꾸면 통합 캘린더에는 변경된 날짜가 표시됩니다. 신청 내역과 차감 일수를 바꾸려면 포탈 휴가 관리에서 처리하세요.
+
+**Schedule of Prof.Park**은 통합 캘린더에서 진한 분홍색으로 `박지혁 교수 · 일정명`을 표시합니다. **교수님 일정** 필터로 표시 여부를 바꾸거나 구성원 필터에서 박지혁을 선택하세요. 일반 일정은 제목·시간·장소·설명을 보여 줍니다. 비공개 일정은 시간과 바쁨만 표시하고 비공개이면서 한가함으로 설정한 일정은 숨깁니다. 포탈에서 교수님 캘린더를 수정할 수 없습니다.
+
+서비스 계정은 Google Cloud의 MESY Lab Portal 프로젝트에 있는 **MESY Calendar Sync**입니다. 기본 캘린더와 교수님 캘린더에는 읽기, 공통·휴가 캘린더에는 비공개 세부정보를 제외한 변경 권한을 설정했습니다. Google Calendar API와 캘린더별 공유 권한만 필요하며 프로젝트 IAM 역할은 필요하지 않습니다. 같은 초대의 동일 회차가 여러 캘린더에 있으면 공통 캘린더를 우선합니다. 교수님 캘린더의 포탈 접근 권한은 연구실 Gmail에 대한 공유와 별도로 관리합니다.
+
+운영 인증 정보는 Supabase Vault의 `mesy_calendar_v1`에 보관합니다. 이 JSON에는 서비스 계정 이메일(`client_email`), PKCS#8 개인 키(`private_key`), 공개 인증서(`certificate`), 캘린더 ID(`lab`, `extra`, `leave`, `professor.calendar`)와 교수님 구성원 ID(`professor.member`)가 들어갑니다. `lab_calendar_config`는 서비스 역할만 실행할 수 있습니다. 일반 사용자나 포탈 관리자에게 키를 반환하지 않습니다. 복호화한 값을 쿼리 결과, 로그, 채팅, 브라우저나 저장소에 출력하지 마세요.
+
+**2027년 12월 28일 만료 전에 인증서를 교체하세요.** 새 키는 신뢰할 수 있는 서버에서 생성하고 [Google Cloud 서비스 계정의 키 탭](https://console.cloud.google.com/iam-admin/serviceaccounts?project=mesy-lab-portal)에 새 공개 인증서만 등록합니다. 서버에서 기존 캘린더 ID를 유지하며 Vault의 해당 키 쌍을 교체하고, 운영 포탈에서 연결과 일정 표시를 확인한 뒤 만료 예정인 Google 키를 사용 중지합니다. [Google의 공개 키 등록 절차](https://docs.cloud.google.com/iam/docs/keys-upload)를 참고하세요.
+
+아래는 다른 환경에 새로 연결하는 경우의 대체 설정입니다. `CALENDAR_SERVICE_ACCOUNT`를 설정하면 Vault보다 우선하므로 현재 운영 프로젝트에 중복 등록하지 마세요.
+
 1. 연구실 계정에서 기존 공통 일정 캘린더와 **별도의 휴가 전용 캘린더**를 준비합니다. 기존 캘린더에 개인 일정이 섞여 있으면 연구실 전용 캘린더를 구분하세요. 공통 캘린더의 기본 공개 범위 일정은 포탈 구성원에게 보입니다. 별도로 비공개로 표시한 일정은 제외됩니다.
 2. Google Cloud에서 Calendar API를 활성화하고 전용 서비스 계정을 준비합니다. 해당 서비스 계정 이메일에 사용할 캘린더만 **일정 변경** 권한으로 공유합니다. 공유 관리 권한은 필요하지 않습니다. 구성원에게 Google 앱에서도 휴가를 표시하려면 휴가 캘린더를 읽기 전용으로 공유하세요. 개인별 Google 공유 권한은 포탈 권한과 독립적이므로 퇴실 시 별도로 회수하세요.
-3. [Supabase Edge Function Secrets](https://supabase.com/dashboard/project/iceckrgfnmerwvpqwsia/functions/secrets)에 CALENDAR_SERVICE_ACCOUNT(서비스 계정 JSON 전체), CALENDAR_LAB(공통 캘린더 ID), CALENDAR_LEAVE(휴가 전용 캘린더 ID)를 등록합니다. CALENDAR_TRIP과 CALENDAR_PROJECT를 생략하면 공통 캘린더를 사용합니다. Google 캘린더 설정의 캘린더 통합에서 ID를 확인하세요. 키는 포탈, 채팅, Git, VITE 환경변수에 넣지 않습니다.
+3. 새 프로젝트의 Supabase Edge Function Secrets에 CALENDAR_SERVICE_ACCOUNT(서비스 계정 JSON 전체), CALENDAR_LAB(공통 캘린더 ID), CALENDAR_LEAVE(휴가 전용 캘린더 ID)를 등록합니다. CALENDAR_EXTRA는 조회 전용 보조 캘린더입니다. CALENDAR_TRIP과 CALENDAR_PROJECT를 생략하면 공통 캘린더를 사용합니다. Google 캘린더 설정의 캘린더 통합에서 ID를 확인하세요. 키는 포탈, 채팅, Git, VITE 환경변수에 넣지 않습니다.
 4. 일정 탭 하단 새로고침으로 연결 상태를 확인합니다. 최초 연결 시 **포탈에 이미 등록한 일정 및 승인된 휴가도 전송됩니다**. 등록 전에 Google에 같은 일정이 있는지 확인하세요. 포탈이 열린 동안 2분마다, 저장·새로고침 때 최대 10건씩 반영합니다. 실패 건은 2분 후부터 재시도합니다. 연결 전의 기존 Google 휴가 기록은 잔여 휴가에서 자동 차감되지 않습니다. 필요하면 개인별 부여 일수를 조정하세요.
 5. Google에서 만든 일정은 원래 캘린더에서 수정합니다. 포탈에서 만든 휴가와 출장은 포탈에서 수정합니다. Google에서 변경한 연구실 공통 일정은 연결된 화면의 해당 기간에서 확인할 수 있습니다. 반복 일정은 포탈에서 전체를 다시 저장하면 Google의 수정 사항을 덮어쓸 수 있습니다. 별도 Google 알림은 각자 캘린더 앱에서 설정합니다.
 

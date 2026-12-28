@@ -301,7 +301,7 @@ function Calendar({ cursor, setCursor, events, open, create, data }) {
         </div>
       </div>
       <div className="sc-filters">
-        {Object.entries(kinds).map(([k, t]) => (
+        {Object.entries({ ...kinds, professor: "교수님 일정" }).map(([k, t]) => (
           <label key={k} className={k}>
             <input
               type="checkbox"
@@ -631,9 +631,9 @@ function Detail({ item: x, account, show, travel, save, data }) {
   const leave = isLeave(x);
   const edit = !x.external && (leave ? mine && x.status === "pending" : staff || mine);
   const cancel =
-    !x.external &&
+    (!x.external || (x.source === "leave" && isLeave(original) && !original.external)) &&
     ["approved", "pending"].includes(x.status) &&
-    (staff || (mine && (!leave || x.status === "pending" || x.first_day >= data.today)));
+    (staff || (mine && (!leave || x.status === "pending" || original.first_day >= data.today)));
   return (
     <>
       <h3>{label(x)}</h3>
@@ -643,7 +643,13 @@ function Detail({ item: x, account, show, travel, save, data }) {
       {x.weeks > 1 && <p>매주 {x.weeks}회 · 수정과 삭제는 전체 반복 일정에 적용됩니다.</p>}
       {x.details && <p className="sc-details">{x.details}</p>}
       {x.guests?.length > 0 && <p>참석자 · {x.guests.join(", ")}</p>}
-      {leave && (
+      {x.source === "leave" ? (
+        <p>
+          {x.original
+            ? "Google 캘린더에 표시된 일정입니다. 승인 내역과 차감 일수는 휴가 관리에서 확인하세요."
+            : "Google 캘린더에서 등록한 휴가입니다. 포탈의 휴가 일수는 차감되지 않습니다."}
+        </p>
+      ) : leave && (
         <p>
           {statuses[x.status]} {x.reason && " · " + x.reason} {x.decision && " · " + x.decision}
         </p>
@@ -790,7 +796,7 @@ export default function LabSchedule({ request, account, client, travel }) {
       </section>
     );
   const today = data.today;
-  const events = [...calendarItems(data.items, google), ...projects].sort(byTime);
+  const events = [...calendarItems(data.items, google, data.members), ...projects].sort(byTime);
   const todayEvents = events.filter((x) => overlaps(x, today) && !isLeave(x));
   const away = [
     ...new Set(

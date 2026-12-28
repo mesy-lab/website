@@ -17,15 +17,10 @@ export function googleEvent(item) {
     extendedProperties: { private: { mesyId: item.id } },
   };
 }
-export function readEvent(event, kind) {
-  if (
-    !event.start ||
-    !event.end ||
-    event.status === "cancelled" ||
-    event.visibility === "private" ||
-    event.visibility === "confidential"
-  )
-    return null;
+export function readEvent(event, kind, professorId = null, ordinal = 0) {
+  if (!event.start || !event.end || event.status === "cancelled") return null;
+  const restricted = event.visibility === "private" || event.visibility === "confidential";
+  if (!professorId && (restricted || (!event.summary && !event.iCalUID))) return null;
   const all = !!event.start.date;
   const start = all ? event.start.date : dateAt(event.start.dateTime);
   const end = all ? event.end.date : dateAt(event.end.dateTime);
@@ -33,15 +28,49 @@ export function readEvent(event, kind) {
     all || end.slice(11, 19) === "00:00:00"
       ? new Date(Date.parse(end) - 1).toISOString().slice(0, 10)
       : end.slice(0, 10);
-  return {
-    id: "google-" + event.id,
-    portalId: event.extendedProperties?.private?.mesyId,
-    kind,
-    title: event.summary || "일정",
+  const slot = {
     first_day: start.slice(0, 10),
     last_day: last,
     begins: all ? null : start.slice(11, 16),
     finishes: all ? null : end.slice(11, 16),
+    external: true,
+    status: "approved",
+  };
+  if (professorId) {
+    // Only project display fields. Google may return anonymous busy blocks.
+    const busy = restricted || !event.summary;
+    if (busy && event.transparency === "transparent") return null;
+    return {
+      ...slot,
+      id: "professor-" + ordinal,
+      owner_id: professorId,
+      source: "professor",
+      kind: "lab",
+      title: "박지혁 교수 · " + (busy ? "바쁨" : event.summary),
+      ...(busy ? {} : { place: event.location, details: event.description?.slice(0, 1000) }),
+    };
+  }
+  if (kind === "leave") {
+    // This is a calendar entry, not an approval. Never forward notes, links,
+    // guest data, or a private event from the leave calendar.
+    if (!event.summary?.trim()) return null;
+    const title = event.summary.trim();
+    const half = title.match(/(오전|오후)\s*반차/);
+    return {
+      ...slot,
+      id: "google-leave-" + event.id,
+      portalId: event.extendedProperties?.private?.mesyId,
+      source: "leave",
+      kind: half ? (half[1] === "오전" ? "am" : "pm") : "full",
+      title,
+    };
+  }
+  return {
+    ...slot,
+    id: "google-" + event.id,
+    portalId: event.extendedProperties?.private?.mesyId,
+    kind,
+    title: event.summary || "일정",
     place: event.location,
     details: event.description?.slice(0, 1000),
     guests: event.attendees?.map((a) => a.displayName).filter(Boolean),
@@ -50,8 +79,6 @@ export function readEvent(event, kind) {
       event.htmlLink?.startsWith("https://calendar.google.com/")
         ? event.htmlLink
         : null,
-    external: true,
-    status: "approved",
   };
 }
 export async function push(token, calendar, item) {
@@ -74,7 +101,7 @@ export async function push(token, calendar, item) {
   if (r.status === 409) r = await send(url + "/" + id, "PATCH", body);
   if (!r.ok) throw Error("save");
 }
-export async function pull(token, calendar, kind, from, to) {
+export async function pull(token, calendar, kind, from, to, seen = new Set(), professorId = null) {
   const query = new URLSearchParams({
     singleEvents: "true",
     timeMin: from + "T00:00:00+09:00",
@@ -82,6 +109,11 @@ export async function pull(token, calendar, kind, from, to) {
     maxResults: "1000",
     timeZone: "Asia/Seoul",
   });
+  if (professorId) {
+    query.set("fields", "nextPageToken,items(status,visibility,transparency,summary,start,end,originalStartTime,iCalUID,location,description)");
+  } else if (kind === "leave") {
+    query.set("fields", "nextPageToken,items(id,status,visibility,summary,start,end,originalStartTime,iCalUID,extendedProperties/private)");
+  }
   const events = [];
   do {
     const r = await fetch(origin + encodeURIComponent(calendar) + "/events?" + query, {
@@ -91,11 +123,28 @@ export async function pull(token, calendar, kind, from, to) {
     if (!r.ok) throw Error("list");
     const page = await r.json();
     for (const raw of page.items || []) {
-      const event = readEvent(raw, kind);
-      if (event) events.push(event);
+      const event = readEvent(raw, kind, professorId, events.length);
+      if (!event) continue;
+      // Compare occurrences across calendars even when time zone labels differ.
+      const start = raw.originalStartTime || raw.start;
+      const key = raw.iCalUID && JSON.stringify([raw.iCalUID, start.date || Date.parse(start.dateTime)]);
+      if (key && seen.has(key)) continue;
+      if (key) seen.add(key);
+      events.push(event);
     }
     if (!page.nextPageToken) break;
     query.set("pageToken", page.nextPageToken);
   } while (true);
   return events;
+}
+
+// Check the write target without creating test events or fetching leave details.
+export async function accessRole(token, calendar) {
+  const url = origin + encodeURIComponent(calendar) + "/events?maxResults=1&fields=accessRole";
+  const response = await fetch(url, {
+    headers: { Authorization: "Bearer " + token },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw Error("calendar_access");
+  return (await response.json()).accessRole;
 }

@@ -9,7 +9,8 @@ export const kinds = {
 export const types = { full: "종일 휴가", am: "오전 반차", pm: "오후 반차" };
 export const statuses = { pending: "승인 대기", approved: "승인", rejected: "반려", cancelled: "취소" };
 export const isLeave = (item) => Object.hasOwn(types, item.kind);
-export const category = (item) => (isLeave(item) ? "leave" : item.kind);
+export const category = (item) =>
+  item.source === "professor" ? "professor" : isLeave(item) ? "leave" : item.kind;
 export const seoul = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(new Date());
 export const iso = (time) => new Date(time).toISOString().slice(0, 10);
 export const add = (date, n) => iso(Date.parse(date) + n * 86400000);
@@ -45,6 +46,7 @@ export function balance(data, id, key, exclude) {
   for (const item of data.items) {
     if (
       !isLeave(item) ||
+      item.external ||
       item.owner_id !== id ||
       item.id === exclude ||
       !["approved", "pending"].includes(item.status)
@@ -85,19 +87,38 @@ export const period = (x) =>
   (x.last_day !== x.first_day ? " ~ " + x.last_day : "") +
   (x.begins ? " · " + x.begins.slice(0, 5) + "–" + x.finishes.slice(0, 5) : "");
 
-// Google expands recurring events and can move individual instances. Prefer
-// those occurrences inside the fetched window once a common event is synced.
-export function calendarItems(items, google) {
+// A name is only a display hint for the roster, never a leave account identifier.
+function leaveOwner(title, members) {
+  const tokens = title
+    .normalize("NFC")
+    .replace(/(?:오전|오후)?\s*(?:반차|휴가|연차)/gu, " ")
+    .split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const matches = members.filter(m => tokens.includes(m.name.normalize("NFC").trim()));
+  return matches.length === 1 ? matches[0].id : undefined;
+}
+
+// Google supplies the displayed dates. Leave balances and approval history
+// continue to use only the original portal records, even after a Google edit.
+export function calendarItems(items, google, members = []) {
   const local = occurrences(items);
   if (!google?.connected) return local;
   const shared = new Map(
     items
-      .filter((x) => x.status === "approved" && !isLeave(x) && x.kind !== "trip" && !x.dirty)
+      .filter((x) => x.status === "approved" && (!isLeave(x) || google.leaveLoaded) && x.kind !== "trip" && !x.dirty)
       .map((x) => [x.id, x]),
   );
-  const visible = local.filter((x) => !shared.has(x.id) || !overlaps(x, google.from, google.to));
+  const moved = new Set(google.items.filter(x => x.source === "leave" && x.portalId).map(x => x.portalId));
+  const visible = local.filter((x) =>
+    !shared.has(x.id) || (!overlaps(x, google.from, google.to) && !moved.has(x.id)));
   for (const x of google.items) {
-    if (!x.portalId) visible.push(x);
+    if (x.source === "leave") {
+      if (!x.portalId) {
+        visible.push({ ...x, owner_id: leaveOwner(x.title, members) });
+      } else if (shared.has(x.portalId)) {
+        const base = shared.get(x.portalId);
+        visible.push({ ...x, owner_id: base.owner_id, original: base });
+      }
+    } else if (!x.portalId) visible.push(x);
     else if (shared.has(x.portalId)) {
       const base = shared.get(x.portalId);
       visible.push({

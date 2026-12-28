@@ -137,6 +137,10 @@
   --tone: #165ba3;
   --tint: #e7f1ff;
 }
+.sc .professor {
+  --tone: #a00e61;
+  --tint: #fce1f0;
+}
 .sc .trip {
   --tone: #7143a2;
   --tint: #f0eafa;

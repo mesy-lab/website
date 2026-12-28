@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 import { JWT } from "npm:google-auth-library@11.0.2";
-import { calendarKey, pull, push } from "./calendar.js";
+import { accessRole, calendarKey, pull, push } from "./calendar.js";
 
 const env = (name: string) => Deno.env.get(name) || "";
 const headers = {
@@ -26,18 +26,18 @@ Deno.serve(async (req) => {
     typeof s === "string" && /^\d{4}-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s));
   if (!date(from) || !date(to) || to < from || Date.parse(to) - Date.parse(from) > 93 * 86400000)
     return json({}, 400);
-  const lab = env("CALENDAR_LAB"),
-    leave = env("CALENDAR_LEAVE");
-  if (!lab || !leave || !env("CALENDAR_SERVICE_ACCOUNT")) return json({ connected: false });
-  const calendars: Record<string, string> = {
-    lab,
-    trip: env("CALENDAR_TRIP") || lab,
-    project: env("CALENDAR_PROJECT") || lab,
-    leave,
-  };
-  if ([lab, calendars.trip, calendars.project].includes(leave)) return json({ connected: false });
   try {
-    const credentials = JSON.parse(env("CALENDAR_SERVICE_ACCOUNT"));
+    const server = createClient(url, env("SUPABASE_SERVICE_ROLE_KEY"));
+    const credentials = env("CALENDAR_SERVICE_ACCOUNT")
+      ? { ...JSON.parse(env("CALENDAR_SERVICE_ACCOUNT")), lab: env("CALENDAR_LAB"),
+          leave: env("CALENDAR_LEAVE"), extra: env("CALENDAR_EXTRA") }
+      : (await server.rpc("lab_calendar_config").throwOnError()).data;
+    if (!credentials?.lab || !credentials.leave) return json({ connected: false });
+    const { lab, leave, extra, professor } = credentials;
+    const calendars: Record<string, string> = {
+      lab, trip: env("CALENDAR_TRIP") || lab, project: env("CALENDAR_PROJECT") || lab, leave,
+    };
+    if ([lab, calendars.trip, calendars.project, extra].includes(leave)) return json({ connected: false });
     const jwt = new JWT({
       email: credentials.client_email,
       key: credentials.private_key,
@@ -45,7 +45,13 @@ Deno.serve(async (req) => {
     });
     const { token } = await jwt.getAccessToken();
     if (!token) throw Error("auth");
-    const server = createClient(url, env("SUPABASE_SERVICE_ROLE_KEY"));
+    const targets = [...new Set(Object.values(calendars))];
+    if (professor?.calendar && (targets.includes(professor.calendar) || extra === professor.calendar)) {
+      throw Error("calendar_source_conflict");
+    }
+    const roles = await Promise.all(targets.map(id => accessRole(token, id)));
+    if (roles.some(role=>!["writerWithoutPrivateAccess","writer","owner"].includes(role)))
+      throw Error("calendar_write_access");
     const { data: jobs, error: failure } = await server.rpc("lab_calendar_flush");
     if (failure) throw failure;
     const results = await Promise.allSettled(
@@ -55,15 +61,38 @@ Deno.serve(async (req) => {
         if (error) throw error;
       }),
     );
-    // The leave calendar is a projection only. Never import reasons or edits from it.
+    // Read leave first so a duplicate invitation cannot expose its description.
     const sources = Object.entries(calendars).filter(
       ([key, id], index) => key !== "leave" && Object.values(calendars).indexOf(id) === index,
     );
-    const items = (await Promise.all(sources.map(([kind, id]) => pull(token, id, kind, from, to)))).flat();
+    // Read-only sources are never routed to push().
+    if (extra && !targets.includes(extra)) sources.push(["lab", extra]);
+    const seen = new Set<string>();
+    const items = [];
+    let leaveLoaded = false;
+    try {
+      const leaveSeen = new Set<string>();
+      items.push(...await pull(token, leave, "leave", from, to, leaveSeen));
+      for (const key of leaveSeen) seen.add(key);
+      leaveLoaded = true;
+    } catch {
+      // Do not suppress locally approved leave when Google cannot be read.
+    }
+    for (const [kind,id] of sources) items.push(...await pull(token,id,kind,from,to,seen));
+    let professorFailed = false;
+    if (professor?.calendar && professor?.member) {
+      try {
+        items.push(...await pull(token, professor.calendar, "lab", from, to, seen, professor.member));
+      } catch {
+        // Keep the existing calendars available if the owner withdraws access.
+        professorFailed = true;
+      }
+    }
     return json({
       connected: true,
+      leaveLoaded,
       items,
-      retry: results.some((x) => x.status === "rejected") || jobs.length === 10,
+      retry: !leaveLoaded || professorFailed || results.some((x) => x.status === "rejected") || jobs.length === 10,
     });
   } catch {
     return json({ connected: false, retry: true });

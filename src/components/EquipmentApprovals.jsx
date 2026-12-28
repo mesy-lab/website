@@ -1,42 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Download, RefreshCw } from "lucide-react";
+import { approvalRequest } from "../portalDocuments.js";
 import { fileName } from "../equipmentHwp.js";
 
 const states = {pending:"승인 대기",approved:"승인 완료",rejected:"반려",withdrawn:"회수"};
 const time = value => new Date(value).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",dateStyle:"medium",timeStyle:"short"});
 const won = n => Number(n).toLocaleString("ko-KR")+"원";
-const errors = {
-  400:"입력한 필수 항목, 날짜, 금액과 연락처를 확인하세요.",
-  403:"이 요청을 처리할 권한이 없습니다. 로그인 계정을 확인하세요.",
-  409:"요청 상태나 서명이 변경됐거나 작성자가 비활성 상태입니다. 목록을 새로고침하세요.",
-  413:"사진 용량이 너무 큽니다. 물품을 나누어 요청하세요.",
-  415:"물품 사진을 다시 선택해 주세요.",
-};
-
-export async function approvalRequest(client,action,data={}) {
-  try {
-    const session=(await client.auth.getSession()).data.session;
-    if (!session) throw new Error();
-    const response=await fetch("/api/signatures/equipment/"+action,{
-      method:"POST",body:JSON.stringify(data),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(90000),
-      headers:{Authorization:"Bearer "+session.access_token,"Content-Type":"application/json"},
-    });
-    if (!response.ok) throw new Error(errors[response.status]);
-    if (action==="download" && response.headers.get("content-type")==="application/octet-stream") return await response.blob();
-    return await response.json();
-  } catch (e) {
-    if (Object.values(errors).includes(e.message)) throw e;
-    throw new Error("승인함에 연결하지 못했습니다. 로컬 포털 로그인 상태와 요청 내역을 확인하세요.");
-  }
-}
-
-export function encodePhoto(bytes) {
-  if (!bytes) return null;
-  let text="";
-  for (let i=0;i<bytes.length;i+=32768) text+=String.fromCharCode(...bytes.subarray(i,i+32768));
-  return btoa(text);
-}
-
 const commonFields = {
   project:"과제명", code:"과제번호", sponsor:"지원기관", start:"연구 시작일", end:"연구 종료일",
   investigator:"연구책임자", manager:"관리책임자", phone:"연락처", reported:"보고일", place:"설치장소",
@@ -96,7 +65,7 @@ export default function EquipmentApprovals({client,onEdit,submitted,onCount}) {
   }
   const pending=detail?.status==="pending";
   function decide(action) {
-    const {id,signatureVersion,author,count,total,items}=detail;
+    const {id,author,count,total,items}=detail;
     const missing=items.filter(item=>!item.photo).length;
     const ask=action==="approve"?
       author+" 님의 보고서 "+count+"부("+won(total)+")에 내 서명을 넣고 작성자에게 제공할까요?"+
@@ -104,7 +73,7 @@ export default function EquipmentApprovals({client,onEdit,submitted,onCount}) {
       action==="reject"?"입력한 사유와 함께 반려할까요?":"승인 요청을 회수할까요? 회수 후 수정해서 다시 요청할 수 있습니다.";
     if (!window.confirm(ask)) return;
     run(async()=>{
-      await approvalRequest(client,action,action==="approve"?{id,signatureVersion,confirmed:true}:action==="reject"?{id,reason}:{id});
+      await approvalRequest(client,action,action==="approve"?detail:action==="reject"?{id,reason}:{id});
       setMessage(action==="approve"?"승인했습니다. 작성자가 서명본을 내려받을 수 있습니다.":action==="reject"?"반려했습니다.":"요청을 회수했습니다.");
       setDetail(null);await load();
     });

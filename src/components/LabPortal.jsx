@@ -322,7 +322,7 @@ export function Workspace({ email, logout, request = rpc }) {
           {message && <p role="status">{message}</p>}
           {page === "purchase" ? (
             <React.Suspense fallback={<p role="status">구매 서류를 여는 중입니다…</p>}>
-              <PurchaseDocuments account={account} request={request} dirty={purchaseDirty} client={localClient} />
+              <PurchaseDocuments account={account} request={request} dirty={purchaseDirty} client={client} localClient={localClient} />
             </React.Suspense>
           ) : page === "travel" ? (
             <React.Suspense fallback={<p role="status">출장 서류를 여는 중입니다…</p>}>
@@ -332,7 +332,7 @@ export function Workspace({ email, logout, request = rpc }) {
             <ResearchProjects key={account.role} account={account} request={request} onEditing={setEditingProject} />
           ) : rows && account.role === "admin" ? (
             <Members {...{ rows, run, busy }} />
-          ) : <><Profile {...{ account, run, busy }} />{localClient && <SignatureProfile client={localClient} account={account}/>}</>}
+          ) : <><Profile {...{ account, run, busy }} />{client && <SignatureProfile client={client} account={account}/>}</>}
         </>
       )}
     </PortalFrame>

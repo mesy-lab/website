@@ -3,7 +3,8 @@ import { Camera, CheckCircle2, Copy, Download, FileText, Plus, Trash2 } from "lu
 import { zipSync } from "fflate";
 import { fileName, itemPhoto, makeHwp } from "../equipmentHwp.js";
 import ReceiptForm from "./ReceiptForm.jsx";
-import EquipmentApprovals, {approvalRequest,encodePhoto} from "./EquipmentApprovals.jsx";
+import EquipmentApprovals from "./EquipmentApprovals.jsx";
+import { approvalRequest } from "../portalDocuments.js";
 import { useSignatures, useSigner } from "./Signatures.jsx";
 import "./purchase-documents.css";
 
@@ -169,7 +170,7 @@ function SaveLink({ name, bytes }) {
   return <a href={href} download={name}><Download size={17}/>{name}</a>;
 }
 
-export default function PurchaseDocuments({ account, request, dirty, client }) {
+export default function PurchaseDocuments({ account, request, dirty, client, localClient }) {
   const [tab, setTab] = useState(client && location.hash==="#approvals" ? "approvals" : location.hash === "#receipt" ? "receipt" : "purchase");
   const [pending,setPending]=useState(0);
   const [submitted,setSubmitted]=useState(false);
@@ -221,12 +222,12 @@ export default function PurchaseDocuments({ account, request, dirty, client }) {
     event.preventDefault();
     if (busy) return;
     if (event.nativeEvent.submitter?.value==="request") {
-      if (!canRequest || !window.confirm("박지혁 교수님께 보고서 "+items.length+"부("+won(total)+")의 서명을 요청할까요? 입력 내용과 물품사진은 이 PC의 승인함에 저장됩니다.")) return;
+      if (!canRequest || !window.confirm("박지혁 교수님께 보고서 "+items.length+"부("+won(total)+")의 서명을 요청할까요? 입력 내용과 물품사진은 연구실 온라인 승인함에 저장됩니다.")) return;
       setBusy("승인을 요청하고 있습니다…");
       setError("");
       try {
         await approvalRequest(client,"submit",{
-          common:clean(common),items:items.map(item=>({...clean(item),photo:encodePhoto(item.photo)})),
+          common:clean(common),items:items.map(clean),
         });
         setLastSubmitted(items);
         dirty.current=receiptDirty.current;
@@ -279,7 +280,7 @@ export default function PurchaseDocuments({ account, request, dirty, client }) {
     {tab==="approvals" && <EquipmentApprovals key={account.id+account.role} client={client} onEdit={edit} submitted={submitted} onCount={setPending}/>}
     <div hidden={tab!=="receipt"}>
       <ReceiptForm account={account} equipment={items.some(i=>i.name.trim())?items:lastSubmitted}
-        onDirty={()=>{receiptDirty.current=true;dirty.current=true;}} client={client} signatures={signatures} />
+        onDirty={()=>{receiptDirty.current=true;dirty.current=true;}} client={localClient} signatures={signatures} />
     </div>
     <form hidden={tab!=="purchase"} onSubmit={generate}
     onInvalid={event => { const parent = event.target.closest("details"); if (parent) parent.open = true; }}>
@@ -300,7 +301,7 @@ export default function PurchaseDocuments({ account, request, dirty, client }) {
       {items.length < 20 && <button className="purchase-add" type="button" onClick={() => add()}><Plus size={17}/>다른 물품 추가</button>}
       <div className="portal-row purchase-total">
         <div><strong>보고서 {items.length}부 · 합계 {won(total)}</strong>
-          <small>사진 미첨부 {items.filter(i => !i.photo).length}건 · {canRequest?"승인 요청 시 이 PC에 내용과 사진을 저장합니다.":"이 브라우저에서만 작성됩니다."}</small></div>
+          <small>사진 미첨부 {items.filter(i => !i.photo).length}건 · {canRequest?"승인 요청 시 연구실 온라인 승인함에 저장합니다.":"이 브라우저에서만 작성됩니다."}</small></div>
         {canRequest ? <div className="portal-controls">
           <button type="submit">서명 없는 초안 만들기</button>
           <button type="submit" value="request" className="portal-primary">박지혁 교수님께 승인 요청</button>

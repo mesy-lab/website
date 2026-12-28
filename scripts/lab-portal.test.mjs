@@ -10,6 +10,16 @@ async function setup(t) {
     create role anon;
     create role authenticated;
     create schema auth;
+    create schema storage;
+    create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+    create table storage.objects(bucket_id text,name text,owner_id text,metadata jsonb,primary key(bucket_id,name));
+    alter table storage.objects enable row level security;
+    grant usage on schema storage,auth to authenticated;
+    grant select,insert,update,delete on storage.objects to authenticated;
+    create table auth.sessions(id uuid primary key,user_id uuid);
+    create function auth.jwt() returns jsonb language sql as $$
+      select jsonb_build_object('session_id',current_setting('request.jwt.claim.sub',true))
+    $$;
     create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz, raw_app_meta_data jsonb);
     create table auth.identities (user_id uuid, provider text, identity_data jsonb);
     create function auth.uid() returns uuid language sql as $$
@@ -22,6 +32,7 @@ async function setup(t) {
   const [admin, student, other, password] = Array.from({ length: 4 }, () => crypto.randomUUID());
   for (const id of [admin, student, other, password]) {
     const provider = id === password ? "email" : "google";
+    await db.query("insert into auth.sessions values ($1,$1)",[id]);
     await db.query("insert into auth.users values ($1, $2, now(), $3)", [id, id + "@example.org", { provider }]);
     await db.query("insert into auth.identities values ($1, $2, $3)", [id, provider, { email: id + "@example.org" }]);
   }
@@ -36,6 +47,90 @@ async function setup(t) {
     (await db.query("select public.lab_projects($1,$2) as result", [action, payload])).rows[0].result;
   return { db, admin, student, other, password, as, call, projects };
 }
+
+test("private signature access, frozen submissions, atomic approval and Storage policies",async t=>{
+  const {db,admin,student,other,call,as}=await setup(t);
+  const rpc=async(action,p={})=>(await db.query("select public.lab_documents($1,$2) as d",[action,p])).rows[0].d;
+  const upload=(path,type="image/png")=>db.query("insert into storage.objects values ('lab-equipment',$1,auth.uid()::text,$2)",[path,{size:40000,mimetype:type}]);
+  const read=async path=>(await db.query("select * from storage.objects where name=$1",[path])).rows.length;
+  const save={image:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",consent:"self-and-admin"};
+  await db.query("update auth.users set email='jihyuk@hanyang.ac.kr' where id=$1",[admin]);
+  await db.query(`update auth.identities set identity_data='{"email":"jihyuk@hanyang.ac.kr"}' where user_id=$1`,[admin]);
+  await db.query("update mesy_private.members set name='박지혁' where id=$1",[admin]);
+  await db.exec("set role anon");
+  await assert.rejects(rpc("list"));
+  for(const id of [student,other]){
+    await as(id);await call("request",{name:"연구원"});
+    await assert.rejects(rpc("mine"));
+    await as(admin);await call("approve",{id});
+  }
+  await rpc("save",save);
+  const [pi]=await rpc("signatures");
+  await as(student);
+  assert.deepEqual(await rpc("signatures"),[]);
+  assert.equal(await rpc("mine",{id:admin}),null);
+  await assert.rejects(db.query("select * from mesy_private.signatures"));
+  await assert.rejects(rpc("use",{...pi,kind:"equipment",count:1,confirmed:true}));
+  await assert.rejects(rpc("save",{image:save.image}));
+  await rpc("save",save);
+  const [self]=await rpc("signatures");
+  assert.equal(self.id,student);
+  await as(admin);
+  await assert.rejects(rpc("use",{...self,kind:"receipt",count:1}));
+  assert.equal((await rpc("use",{...self,kind:"receipt",count:1,confirmed:true})).image,save.image);
+  await as(student);
+  await rpc("remove",{confirm:"remove-mine"});
+  const common={project:"테스트",sponsor:"기관",place:"연구실",phone:"000",start:"2026-01-01",end:"2026-12-31",reported:"2026-12-10",investigator:"박지혁"};
+  const item={name:"물품",model:"TEST",amount:"100",acquired:"2026-11-01",kind:"기계기구",photo:true};
+  await assert.rejects(rpc("begin",{common,items:[{...item,project:"교체"}]}));
+  const ref=await rpc("begin",{common,items:[item,{...item,photo:false}]});
+  const photo=ref.id+"/photo/1";
+  await assert.rejects(rpc("submit",ref));
+  await assert.rejects(upload(ref.id+"/photo/2"));
+  await as(other);await assert.rejects(upload(photo));
+  await as(student);await upload(photo);
+  await rpc("submit",ref);
+  assert.equal((await db.query("delete from storage.objects")).affectedRows,0);
+  assert.equal((await db.query("update storage.objects set name='x'")).affectedRows,0);
+  assert.equal((await rpc("detail",ref)).total,200);
+  await assert.rejects(rpc("prepare",ref));
+  await as(other);
+  assert.equal((await rpc("list")).rows.length,0);
+  assert.equal(await read(photo),0);
+  await assert.rejects(rpc("detail",ref));
+  await as(admin);
+  assert.equal(await read(photo),1);
+  const approval={...ref,confirmed:true,signatureVersion:(await rpc("detail",ref)).signatureVersion};
+  assert.equal(approval.signatureVersion,pi.version);
+  await assert.rejects(rpc("prepare",{...approval,confirmed:false}));
+  const {batch}=await rpc("prepare",approval);
+  const path=ref.id+"/"+batch+"/";
+  await upload(path+1,"application/octet-stream");
+  await assert.rejects(rpc("approve",{...approval,batch}));
+  await as(student);assert.equal(await read(path+1),0);
+  await assert.rejects(upload(path+2,"application/octet-stream"));
+  await assert.rejects(rpc("download",ref));
+  await as(admin);await upload(path+2,"application/octet-stream");
+  await rpc("approve",{...approval,batch});
+  await assert.rejects(rpc("approve",{...approval,batch}));
+  await as(student);assert.equal((await rpc("download",ref)).batch,batch);
+  assert.equal(await read(path+2),1);
+  await assert.rejects(rpc("withdraw",ref));
+  await as(other);assert.equal(await read(path+2),0);
+  await assert.rejects(rpc("download",ref));
+  await as(student);
+  const retry=async()=>{const req=await rpc("begin",{common,items:[{...item,photo:false}]});await rpc("submit",req);return req;};
+  const reject=await retry(),cancel=await retry();
+  await rpc("withdraw",cancel);
+  await as(admin);
+  await assert.rejects(rpc("prepare",{...approval,...cancel}));
+  await rpc("reject",{...reject,reason:"수정 요청"});
+  await assert.rejects(rpc("prepare",{...approval,...reject}));
+  await call("disable",{id:student});
+  await as(student);
+  await assert.rejects(rpc("list"));
+  await assert.rejects(read(photo));
+});
 
 test("Portal permissions with simulated Supabase identities", async (t) => {
   const { db, admin, student, other, password, as, call } = await setup(t);
